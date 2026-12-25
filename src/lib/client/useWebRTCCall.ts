@@ -4,7 +4,7 @@
 // ICE restart, SAS, DataChannel tipado, monitor de qualidade e ciclo de vida do
 // polling (dorme quando conecta — contrato).
 import { useCallback, useEffect, useRef, useState } from "react";
-import { SignalingChannel, endRoom, type SignalPayload } from "./signaling";
+import { SignalingChannel, endRoom, fetchIceServers, type SignalPayload } from "./signaling";
 import {
   TypedChannel,
   type MediaStatePayload,
@@ -421,12 +421,28 @@ export function useWebRTCCall(args: UseWebRTCCallArgs): UseWebRTCCallResult {
       void signaling.post({ kind: "candidate", candidate: ev.candidate?.toJSON() ?? null });
     };
 
-    pc.oniceconnectionstatechange = () => {
-      if (pc.iceConnectionState === "failed" && !hardFailedRef.current) {
-        // ICE restart automático (contrato) — reabre polling para os novos candidates.
-        signaling.wake();
-        pc.restartIce();
+    // Reconexão automática (contrato): reabre o polling para os novos candidatos e
+    // pergunta de novo qual relay está no ar — se o nosso caiu, vem a reserva.
+    let restarting = false;
+    const restart = async () => {
+      if (restarting || disposed || hardFailedRef.current) return;
+      restarting = true;
+      signaling.wake();
+      try {
+        const res = await fetchIceServers(args.roomId, args.token);
+        if (res.ok && !disposed) {
+          const { iceServers } = (await res.json()) as { iceServers: RTCIceServer[] };
+          pc.setConfiguration({ ...pc.getConfiguration(), iceServers });
+        }
+      } catch {
+        // sem resposta: tenta de novo com os servidores que já tinha
+      } finally {
+        restarting = false;
       }
+      if (!disposed && pc.connectionState !== "connected" && pc.connectionState !== "closed") pc.restartIce();
+    };
+    pc.oniceconnectionstatechange = () => {
+      if (pc.iceConnectionState === "failed") void restart();
     };
 
     pc.onconnectionstatechange = () => {
@@ -449,6 +465,7 @@ export function useWebRTCCall(args: UseWebRTCCallArgs): UseWebRTCCallResult {
               args.localStream,
               monitorRef.current?.tier ?? TIER_HD,
               wantCamRef.current,
+              screenTrackRef.current,
             );
           })();
           // Troca perfil + foto (só via DataChannel — nunca pelo servidor).
@@ -472,8 +489,7 @@ export function useWebRTCCall(args: UseWebRTCCallArgs): UseWebRTCCallResult {
             break;
           }
           setState("reconnecting");
-          signaling.wake();
-          pc.restartIce();
+          void restart();
           break;
         case "closed":
           if (!endedRef.current) setState("ended");

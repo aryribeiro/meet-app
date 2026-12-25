@@ -8,7 +8,7 @@ pelo servidor**. A sinalização é uma caixa de correio efêmera no Turso (libS
 consultada por polling HTTP — sem WebSocket, sem serviços de sinalização de
 terceiros, custo zero (Vercel Hobby + Turso free + relay próprio na Oracle Cloud Always Free).
 
-Produção: **https://meet2026.vercel.app** · Versão atual: **v1.11.0** (histórico em
+Produção: **https://meet2026.vercel.app** · Versão atual: **v1.12.0** (histórico em
 [Releases](https://github.com/aryribeiro/meet-app/releases)).
 
 Validado em campo pelo autor: PC cabeado (fibra com CGNAT) ↔ celular 5G via relay,
@@ -180,6 +180,7 @@ primeiro deploy: até lá, quem chegar antes consegue entrar no painel.
 | `RELAY=1 npm run test:e2e` | O mesmo, com **relay-only forçado** — prova o caminho TURN de ponta a ponta |
 | `npm run qa:shots` | Capturas para QA visual: home, espera, conectado (desktop e celular), foto/inicial, badges da escada, chat com arquivo, apresentação, tela cheia |
 | `node scripts/turn-check.mjs` | Cada caminho do relay, com tráfego de verdade: conecta, tempo de ida e volta, perda e vazão |
+| `node scripts/relay-drop.mjs` | Derruba o relay próprio no meio de uma chamada e mede a volta pela reserva |
 | `node scripts/screen-bench.mjs` | Apresentação de tela pelo relay: quadros que chegam, atraso, consumo e nitidez, por codec |
 | `npm run smoke:prod` | Smoke na URL de produção após o deploy |
 
@@ -237,6 +238,11 @@ TURN_SECRET=<conteúdo do arquivo>
 O app nunca entrega o segredo: assina com ele um usuário que vence em 24 horas.
 O relay recusa redes internas e o serviço de metadados da nuvem.
 
+- **Reserva automática:** com `TURN_RESERVE_URL`, `TURN_USERNAME` e `TURN_CREDENTIAL`
+  de outro provedor, o site entrega a reserva só quando o relay próprio não responde.
+  Se ele cair no meio da chamada, ela volta sozinha em cerca de 20 segundos.
+- **Máquina maior:** `bash infra/oracle/pedir-a1.sh` deixa o servidor pedindo a ARM
+  gratuita (2 OCPU, 12 GB) até sair vaga; `estado` mostra como está, `encerrar` para.
 - **Ociosidade:** a Oracle pode recolher máquinas gratuitas paradas por 7 dias.
   Se acontecer, rode os dois roteiros de novo e confira se o IP mudou; chamadas
   com caminho direto continuam funcionando sem o relay.

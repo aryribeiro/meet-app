@@ -8,6 +8,7 @@ import Link from "next/link";
 import { PreCall, type PreCallResult } from "@/components/PreCall";
 import { CallScreen } from "@/components/CallScreen";
 import { useWebRTCCall } from "@/lib/client/useWebRTCCall";
+import { fetchIceServers } from "@/lib/client/signaling";
 
 interface RoomInfo {
   requiresPassword: boolean;
@@ -173,12 +174,7 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
 
       // Os servidores de retransmissão só são entregues a quem tem token da sala.
       const enter = async (role: "host" | "guest", token: string) => {
-        const res = await fetch("/api/ice", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ roomId: id, token }),
-          cache: "no-store",
-        }).catch(() => null);
+        const res = await fetchIceServers(id, token).catch(() => null);
         if (res?.status === 401) {
           setState({ phase: "gone" });
           return;

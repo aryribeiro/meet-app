@@ -23,6 +23,16 @@ interface SignalingOptions {
  * - timeout duro de handshake: se ninguém conectar em HANDSHAKE_TIMEOUT_MS,
  *   o canal morre sozinho.
  */
+/** Servidores de conexão da sala (STUN + relay que estiver no ar). Só para quem tem token. */
+export function fetchIceServers(roomId: string, token: string): Promise<Response> {
+  return fetch("/api/ice", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ roomId, token }),
+    cache: "no-store",
+  });
+}
+
 export class SignalingChannel {
   private cursor = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
