@@ -15,8 +15,8 @@ const MAX_AT_ONCE = 2;
  * Manda no ritmo que sobra do servidor: ele repete o arquivo para cada pessoa, e sem freio
  * a imagem de todos travaria durante o envio.
  */
-export async function sendTurmaFile(room: Room, file: File, name: string, onProgress: (sent: number) => void): Promise<void> {
-  const writer = await room.localParticipant.streamBytes({ topic: FILE_TOPIC, name, totalSize: file.size });
+export async function sendTurmaFile(room: Room, seal: string, file: File, name: string, onProgress: (sent: number) => void): Promise<void> {
+  const writer = await room.localParticipant.streamBytes({ topic: FILE_TOPIC, name, totalSize: file.size, attributes: { selo: seal } });
   try {
     const start = performance.now();
     for (let at = 0; at < file.size; at += PIECE) {
@@ -44,21 +44,24 @@ export interface IncomingFile {
 /** O nome e o tamanho vêm de fora: passam pela mesma conferência de quem envia. */
 export function receiveTurmaFiles(
   room: Room,
+  seal: () => string,
   on: { start(f: IncomingFile): void; progress(id: string, bytes: number): void; end(id: string, blob: Blob | null): void },
 ): void {
   const active = new Map<string, number>();
+  let count = 0;
   room.registerByteStreamHandler(FILE_TOPIC, (reader, { identity }) => {
     void (async () => {
       const size = reader.info.size ?? 0;
       const ok = checkFile(reader.info.name, size);
       const busy = active.get(identity) ?? 0;
-      if (!ok.ok || busy >= MAX_AT_ONCE) {
+      if (!ok.ok || busy >= MAX_AT_ONCE || reader.info.attributes?.["selo"] !== seal()) {
         // Lido e jogado fora: parado, ele se acumularia na memória.
         for await (const part of reader) void part;
         return;
       }
       active.set(identity, busy + 1);
-      const id = `${identity}:${reader.info.id}`;
+      // Número nosso: o identificador do envio é escolhido por quem manda, e pode repetir.
+      const id = `arquivo:${++count}`;
       on.start({ id, from: identity, name: ok.name, size });
       try {
         const parts: Uint8Array[] = [];

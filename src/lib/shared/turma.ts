@@ -17,6 +17,41 @@ export const TURMA_FILE_MAX_BITRATE = 8_000_000;
 /** Arquivos recebidos que seguem disponíveis; além disso, os mais antigos são soltos. */
 export const TURMA_FILES_KEEP_BYTES = 200 * 1024 * 1024;
 
+/**
+ * Prova de que quem mandou tem a chave do link. A biblioteca de mídia (2.26.3) entrega também o
+ * que chega sem cifra, e não distingue os dois. O selo viaja dentro da cifra: o servidor não o
+ * vê, e quem entrou sem a chave não tem como calculá-lo.
+ */
+export async function turmaSeal(key: string): Promise<string> {
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`meet-app:selo:${key}`));
+  return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** Guarda o que chegou até um teto; passou dele, solta do mais antigo ao mais novo. */
+export function shelf<T>(maxBytes: number, drop: (id: string, item: T) => void) {
+  const items = new Map<string, { size: number; item: T }>();
+  let total = 0;
+  const remove = (id: string) => {
+    const old = items.get(id);
+    if (!old) return;
+    items.delete(id);
+    total -= old.size;
+    drop(id, old.item);
+  };
+  return {
+    put(id: string, size: number, item: T): void {
+      remove(id);
+      items.set(id, { size, item });
+      total += size;
+      for (const oldest of items.keys()) {
+        if (total <= maxBytes || oldest === id) break;
+        remove(oldest);
+      }
+    },
+    clear: () => [...items.keys()].forEach(remove),
+  };
+}
+
 export const TURMA_NAME_MAX = 40;
 
 const COLONS = /[:\u02d0\u02f8\u0589\u05c3\u0703\u0704\u16ec\u1361\u1365\u1804\u205a\u2236\u2982\ua4fd\ua789\ufe13\ufe30\ufe55\uff1a]/g;

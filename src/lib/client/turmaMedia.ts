@@ -373,8 +373,8 @@ export async function selfPortrait(camera: MediaStreamTrack, at: number): Promis
   }
 }
 
-export async function sendPortrait(room: Room, photo: Blob, to: string): Promise<void> {
-  await room.localParticipant.sendFile(new File([photo], "foto.jpg", { type: "image/jpeg" }), {
+export async function sendPortrait(room: Room, seal: string, photo: Blob, to: string): Promise<void> {
+  await room.localParticipant.sendFile(new File([photo], seal, { type: "image/jpeg" }), {
     topic: PHOTO_TOPIC,
     destinationIdentities: [to],
   });
@@ -385,12 +385,17 @@ export interface PhotoDesk {
 }
 
 /** Lado do professor: pede, recebe uma foto de cada aluno e monta a imagem da turma. */
-export function photoDesk(room: Room): PhotoDesk {
+export function photoDesk(room: Room, seal: () => string): PhotoDesk {
   let inbox: Map<string, ImageBitmap> | null = null;
   room.registerByteStreamHandler(PHOTO_TOPIC, (reader, from) => {
     void (async () => {
       const box = inbox;
-      if (!box || box.has(from.identity) || (reader.info.size ?? Infinity) > PHOTO_MAX_BYTES) return;
+      const sealed = reader.info.name === seal();
+      if (!sealed || !box || box.has(from.identity) || (reader.info.size ?? Infinity) > PHOTO_MAX_BYTES) {
+        // Lida e jogada fora: parada, ela se acumularia na memória.
+        for await (const part of reader) void part;
+        return;
+      }
       const parts: Uint8Array[] = [];
       let size = 0;
       for await (const part of reader) {
@@ -416,7 +421,7 @@ export function photoDesk(room: Room): PhotoDesk {
         // Quem não conseguir mandar a foto entra com a imagem da aula, na melhor definição.
         watcher.keep(people.map((p) => ({ track: videoTrack(p, Track.Source.Camera)!, width: 1280, height: 720 })));
         const at = Date.now() + PHOTO_COUNTDOWN_MS;
-        await room.localParticipant.publishData(new TextEncoder().encode("{}"), { reliable: true, topic: PHOTO_TOPIC });
+        await room.localParticipant.publishData(new TextEncoder().encode(JSON.stringify({ selo: seal() })), { reliable: true, topic: PHOTO_TOPIC });
         const mine = camera ? await selfPortrait(camera, at) : null;
         if (mine) box.set(room.localParticipant.identity, await createImageBitmap(mine));
         await new Promise((r) => setTimeout(r, Math.max(0, at - Date.now())));

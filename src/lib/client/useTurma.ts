@@ -39,7 +39,9 @@ import {
   TURMA_STUDENT,
   TURMA_TEACHER,
   TURMA_THUMB,
+  shelf,
   shownName,
+  turmaSeal,
 } from "@/lib/shared/turma";
 
 export interface TurmaPerson {
@@ -107,22 +109,7 @@ function person(p: Participant, room: Room): TurmaPerson {
   };
 }
 
-/** Solta o que saiu da lista e, acima do teto, os arquivos recebidos mais antigos. */
-function trimmed(list: TurmaMessage[]): TurmaMessage[] {
-  for (const m of list.slice(0, -CHAT_KEEP)) if (m.file?.url) URL.revokeObjectURL(m.file.url);
-  let total = 0;
-  return list
-    .slice(-CHAT_KEEP)
-    .reverse()
-    .map((m) => {
-      if (!m.file?.url) return m;
-      total += m.file.size;
-      if (total <= TURMA_FILES_KEEP_BYTES) return m;
-      URL.revokeObjectURL(m.file.url);
-      return { ...m, file: { ...m.file, url: undefined, status: "expired" as const } };
-    })
-    .reverse();
-}
+const trimmed = (list: TurmaMessage[]) => list.slice(-CHAT_KEEP);
 
 export function useTurma(opts: TurmaOptions) {
   const { url, token, professor, encryptionKey, stream } = opts;
@@ -138,9 +125,10 @@ export function useTurma(opts: TurmaOptions) {
   /** Escolhendo o arquivo: um segundo clique não pode começar outra gravação. */
   const recordStarting = useRef(false);
   const deskRef = useRef<PhotoDesk | null>(null);
+  const sealRef = useRef("");
   const [messages, setMessages] = useState<TurmaMessage[]>([]);
   const patchFile = useCallback((id: string, change: Partial<FileTransfer>) => {
-    setMessages((prev) => trimmed(prev.map((m) => (m.id === id && m.file ? { ...m, file: { ...m.file, ...change } } : m))));
+    setMessages((prev) => prev.map((m) => (m.id === id && m.file ? { ...m, file: { ...m.file, ...change } } : m)));
   }, []);
   /** Um envio por vez: o próximo espera o anterior. */
   const sending = useRef<Promise<void>>(Promise.resolve());
@@ -198,16 +186,20 @@ export function useTurma(opts: TurmaOptions) {
       setPhotoAt(at);
       const camera = stream.getVideoTracks()[0];
       void (camera ? selfPortrait(camera, at) : Promise.resolve(null))
-        .then((photo) => (photo && !left ? sendPortrait(room, photo, to) : undefined))
+        .then((photo) => (photo && !left ? sendPortrait(room, sealRef.current, photo, to) : undefined))
         .catch(() => undefined)
         .finally(() => {
           posing = false;
           if (!left) setPhotoAt(null);
         });
     };
-    if (professor) deskRef.current = photoDesk(room);
-    const urls: string[] = [];
-    receiveTurmaFiles(room, {
+    if (professor) deskRef.current = photoDesk(room, () => sealRef.current);
+    // Fora da lista de mensagens: o teto vale mesmo para arquivo cuja mensagem já saiu dela.
+    const received = shelf<string>(TURMA_FILES_KEEP_BYTES, (id, link) => {
+      URL.revokeObjectURL(link);
+      if (!left) patchFile(id, { status: "expired", url: undefined });
+    });
+    receiveTurmaFiles(room, () => sealRef.current, {
       start: ({ id, from, name, size }) => {
         const who = room.remoteParticipants.get(from);
         const admin = Boolean(who && isProfessor(who));
@@ -225,9 +217,9 @@ export function useTurma(opts: TurmaOptions) {
       progress: (id, bytes) => patchFile(id, { bytes }),
       end: (id, blob) => {
         if (!blob || left) return patchFile(id, { status: "failed" });
-        const url = URL.createObjectURL(blob);
-        urls.push(url);
-        patchFile(id, { status: "done", bytes: blob.size, url });
+        const link = URL.createObjectURL(blob);
+        received.put(id, blob.size, link);
+        patchFile(id, { status: "done", bytes: blob.size, url: link });
       },
     });
     for (const e of [
@@ -264,13 +256,13 @@ export function useTurma(opts: TurmaOptions) {
         }
       })
       .on(RoomEvent.DataReceived, (bytes, from, _kind, topic) => {
-        if (topic === PHOTO_TOPIC && from && isProfessor(from)) {
-          portrait(from.identity);
-          return;
-        }
-        if (topic !== CHAT_TOPIC || !from) return;
+        if (!from) return;
         try {
-          const msg = parseChatPayload(JSON.parse(new TextDecoder().decode(bytes)));
+          const raw = JSON.parse(new TextDecoder().decode(bytes)) as { selo?: unknown } | null;
+          if (raw?.selo !== sealRef.current) return;
+          if (topic === PHOTO_TOPIC && isProfessor(from)) return portrait(from.identity);
+          if (topic !== CHAT_TOPIC) return;
+          const msg = parseChatPayload(raw);
           if (!msg) return;
           const item = { id: `${from.identity}:${msg.id}`, from: shownName(from.name ?? "", isProfessor(from)), professor: isProfessor(from), mine: false, text: msg.text, at: Date.now() };
           setMessages((prev) => trimmed([...prev, item]));
@@ -302,6 +294,8 @@ export function useTurma(opts: TurmaOptions) {
 
     void (async () => {
       try {
+        // Antes de conectar: nada chega sem já haver com o que comparar.
+        sealRef.current = await turmaSeal(encryptionKey);
         await keyProvider.setKey(encryptionKey);
         await room.setE2EEEnabled(true);
         await room.connect(url, token);
@@ -344,7 +338,7 @@ export function useTurma(opts: TurmaOptions) {
       void room.disconnect();
       worker.terminate();
       for (const el of document.querySelectorAll("[data-turma-audio]")) el.remove();
-      for (const u of urls) URL.revokeObjectURL(u);
+      received.clear();
     };
   }, [url, token, professor, encryptionKey, stream, patchFile]);
 
@@ -406,7 +400,7 @@ export function useTurma(opts: TurmaOptions) {
     if (!room || !text) return false;
     const msg = { id: newChatId(), text, at: Date.now() };
     void room.localParticipant
-      .publishData(new TextEncoder().encode(JSON.stringify(msg)), { reliable: true, topic: CHAT_TOPIC })
+      .publishData(new TextEncoder().encode(JSON.stringify({ ...msg, selo: sealRef.current })), { reliable: true, topic: CHAT_TOPIC })
       .catch(() => setNotice("A mensagem não foi enviada. Tente de novo."));
     setMessages((prev) => trimmed([...prev, { ...msg, from: "Você", professor: false, mine: true }]));
     return true;
@@ -431,7 +425,7 @@ export function useTurma(opts: TurmaOptions) {
       setMessages((prev) => trimmed([...prev, item]));
       sending.current = sending.current.then(async () => {
         try {
-          await sendTurmaFile(room, file, r.name, (bytes) => patchFile(id, { bytes }));
+          await sendTurmaFile(room, sealRef.current, file, r.name, (bytes) => patchFile(id, { bytes }));
           patchFile(id, { status: "done" });
         } catch {
           patchFile(id, { status: "failed" });

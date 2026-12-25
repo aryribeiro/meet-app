@@ -97,19 +97,42 @@ try {
   check("programa é recusado com aviso", (await waiting(ana).count()) === 0 && (await ana.getByText("programa.exe: Esse tipo de arquivo não é aceito").count()) === 1);
 
   // Quem pula a conferência da página não passa pela de quem recebe.
-  await ana.evaluate(async () => {
+  const seal = createHash("sha256").update(`meet-app:selo:${key}`).digest("hex");
+  await ana.evaluate(async (selo) => {
     const me = window.__turmaQA.room().localParticipant;
     const send = async (name, totalSize, real) => {
-      const w = await me.streamBytes({ topic: "arquivo", name, totalSize });
+      const w = await me.streamBytes({ topic: "arquivo", name, totalSize, attributes: { selo } });
       await w.write(new Uint8Array(real));
       await w.close();
     };
     await send("malware.exe", 100, 100);
     await send("pela-metade.zip", 1000, 100);
     await send("sentinela.zip", 100, 100);
-  });
+  }, seal);
   check("programa mandado por fora da página não aparece", (await arrives(admin, "sentinela.zip")) && (await admin.getByText("malware.exe").count()) === 0);
   check("arquivo incompleto aparece como falho, sem Baixar", (await admin.locator('[data-chat-file-status="failed"]', { hasText: "pela-metade.zip" }).count()) === 1 && (await link(admin, "pela-metade.zip").count()) === 0);
+
+  // Sem a chave do link: a biblioteca entrega, a página tem de jogar fora. E o mesmo
+  // identificador duas vezes não pode trocar um arquivo já recebido por outro.
+  await ana.evaluate(async (selo) => {
+    const room = window.__turmaQA.room();
+    const me = room.localParticipant;
+    const send = async (name, streamId, attributes) => {
+      const w = await me.streamBytes({ topic: "arquivo", name, totalSize: 10, streamId, attributes });
+      await w.write(new Uint8Array(10));
+      await w.close();
+    };
+    const manager = room.engine.e2eeManager;
+    room.engine.e2eeManager = undefined;
+    await send("sem-cifra.zip");
+    await me.publishData(new TextEncoder().encode(JSON.stringify({ id: "x1", text: "mensagem sem cifra", at: 1 })), { reliable: true, topic: "chat" });
+    room.engine.e2eeManager = manager;
+    await send("gemeo-1.zip", "repetido", { selo });
+    await send("gemeo-2.zip", "repetido", { selo });
+  }, seal);
+  const twins = (await arrives(admin, "gemeo-2.zip")) && (await link(admin, "gemeo-1.zip").count()) === 1;
+  check("arquivo e mensagem sem cifra são ignorados", (await admin.getByText(/sem-cifra|sem cifra/).count()) === 0);
+  check("identificador repetido não troca arquivo já recebido", twins && (await link(admin, "gemeo-1.zip").getAttribute("href")) !== (await link(admin, "gemeo-2.zip").getAttribute("href")));
 
   const big = randomBytes(5 * 1024 * 1024);
   const frames = () => bia.evaluate(() => document.querySelector("[data-professor] video").getVideoPlaybackQuality().totalVideoFrames);
