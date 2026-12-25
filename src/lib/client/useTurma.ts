@@ -26,6 +26,7 @@ import {
   photoDesk,
   selfPortrait,
   sendPortrait,
+  recordsSmoothly,
   startRecording,
   type PhotoDesk,
   type Recording,
@@ -376,6 +377,12 @@ export function useTurma(opts: TurmaOptions) {
   const record = useCallback(async () => {
     const room = roomRef.current;
     if (!room || recordingRef.current || recordStarting.current) return;
+    if (
+      !recordsSmoothly() &&
+      !window.confirm("Neste navegador a gravação sai com menos de 30 quadros por segundo. Para gravar em 1080p a 30, entre pelo Chrome ou pelo Edge. Gravar aqui mesmo assim?")
+    ) {
+      return;
+    }
     recordStarting.current = true;
     try {
       const rec = await startRecording(

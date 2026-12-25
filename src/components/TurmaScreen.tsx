@@ -67,6 +67,7 @@ function PersonTile({
   mirror,
   big = false,
   fill = false,
+  bare = false,
   actions,
   onLines,
 }: {
@@ -75,6 +76,8 @@ function PersonTile({
   big?: boolean;
   /** Ocupa o espaço todo, com a imagem inteira (tela cheia). */
   fill?: boolean;
+  /** Só a imagem: o nome já está em outro lugar. */
+  bare?: boolean;
   actions?: ReactNode;
   onLines?: (lines: number) => void;
 }) {
@@ -93,7 +96,7 @@ function PersonTile({
           {p.name.slice(0, 1).toUpperCase()}
         </div>
       )}
-      <div
+      {!bare && <div
         className={`absolute inset-x-0 bottom-0 flex items-center gap-1 bg-black/60 px-2 ${big ? "py-1 text-sm" : "py-0.5 text-xs"}`}
       >
         <span className="min-w-0 truncate">
@@ -103,7 +106,7 @@ function PersonTile({
         <span className="ml-auto shrink-0" title={p.micOn ? "Microfone aberto" : "Microfone desligado"}>
           <MicIcon off={!p.micOn} />
         </span>
-      </div>
+      </div>}
       {p.handAt > 0 && (
         <span className="absolute left-1 top-1 rounded bg-black/70 px-1.5 text-lg" title="Mão levantada">
           ✋
@@ -531,29 +534,29 @@ export function TurmaScreen({
         className={
           full
             ? "fixed inset-0 z-40 flex items-center justify-center bg-black portrait:flex-col"
-            : `flex justify-center gap-3 max-sm:flex-col deitado:gap-1 ${presenter ? "deitado:flex-col deitado:items-center" : "deitado:flex-row"}`
+            : "flex justify-center gap-3 max-sm:flex-col deitado:flex-row deitado:gap-1"
         }
       >
         {presenter?.screen ? (
-          <>
-            <div
-              data-turma-screen
-              className={`relative overflow-hidden bg-black ${full ? "h-full w-full" : `aspect-video rounded-xl ring-1 ring-[color:var(--color-brand)] ${STAGE}`}`}
-            >
-              <Video track={presenter.screen} contain onLines={setLines} />
-              <StageCorner lines={lines} hands={hands} />
-              <span className="absolute bottom-2 left-2 rounded-lg bg-black/80 px-3 py-1 text-sm">🖥️ <AdminTag />
-                {presenter.name}
-              </span>
-            </div>
-            {!full && (
-              <div className="flex w-56 shrink-0 flex-col gap-3 max-sm:w-full max-sm:flex-row max-sm:justify-center max-sm:*:max-w-[50%] deitado:w-full deitado:flex-row deitado:justify-center deitado:*:max-w-[320px]">
-                {professors.map((p) => (
-                  <PersonTile key={p.id} p={p} mirror={mirror} />
+          <div
+            data-turma-screen
+            className={`relative aspect-video overflow-hidden bg-black ${full ? "w-[min(100vw,calc(100dvh*16/9))]" : `rounded-xl ring-1 ring-[color:var(--color-brand)] ${STAGE}`}`}
+          >
+            <Video track={presenter.screen} contain onLines={setLines} />
+            <StageCorner lines={lines} hands={hands} />
+            <span className="absolute bottom-2 left-2 max-w-[50%] truncate rounded-lg bg-black/80 px-3 py-1 text-sm max-sm:text-xs">
+              🖥️ <AdminTag />
+              {presenter.name}
+            </span>
+            {/* Mesmo canto e mesma proporção da gravação (recordLayout): quem apresenta fica na ponta. */}
+            <div data-turma-webcam className="absolute bottom-[2.2%] right-[1.25%] flex w-full flex-row-reverse gap-[1.25%] *:w-1/5">
+              {[presenter, ...professors.filter((p) => p !== presenter)]
+                .filter((p) => p.camera)
+                .map((p) => (
+                  <PersonTile key={p.id} p={p} mirror={mirror} bare />
                 ))}
-              </div>
-            )}
-          </>
+            </div>
+          </div>
         ) : professors.length > 0 ? (
           professors.map((p, i) => (
             <div key={p.id} className={full ? "h-full min-h-0 w-full min-w-0" : STAGE}>

@@ -255,16 +255,33 @@ export default function PanelPage() {
                 <div className="space-y-3 border-t border-[color:var(--color-line)] pt-4 text-sm">
                   <div className="space-y-1">
                     <p className="font-semibold">
-                      {created.turma ? "Link do admin (serve para dois admins):" : "Seu link (entre por ele):"}
+                      {created.turma ? "Sala do admin (o link serve para dois admins):" : "Sua sala:"}
                     </p>
                     <div className="flex gap-2">
                       <input readOnly value={hostLink} className={`${inputClass} text-xs`} />
+                      <a
+                        href={hostLink}
+                        target="_blank"
+                        rel="noopener"
+                        className="flex shrink-0 items-center rounded-lg bg-[color:var(--color-brand)] px-5 text-sm font-semibold text-white transition hover:brightness-110"
+                      >
+                        Entrar
+                      </a>
                       <button
                         type="button"
                         onClick={() => copy(hostLink, "host")}
-                        className="shrink-0 rounded-lg border border-[color:var(--color-line)] px-3 text-sm transition hover:bg-[color:var(--color-panel-2)]"
+                        title={copiedWhich === "host" ? "Copiado!" : "Copiar meu link"}
+                        aria-label={copiedWhich === "host" ? "Copiado!" : "Copiar meu link"}
+                        className="flex w-11 shrink-0 items-center justify-center rounded-lg border border-[color:var(--color-line)] transition hover:bg-[color:var(--color-panel-2)]"
                       >
-                        {copiedWhich === "host" ? "Copiado!" : "Copiar"}
+                        {copiedWhich === "host" ? (
+                          <span className="text-[color:var(--color-ok)]">✓</span>
+                        ) : (
+                          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden>
+                            <rect x="9" y="9" width="12" height="12" rx="2" />
+                            <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+                          </svg>
+                        )}
                       </button>
                     </div>
                   </div>

@@ -260,7 +260,7 @@ try {
     }, 66);
     return window.__turmaQA.startScreen(c.captureStream(15));
   });
-  await a1.locator("[data-turma-screen] video").waitFor({ timeout: 15000 });
+  await a1.locator("[data-turma-screen] > video").waitFor({ timeout: 15000 });
   // O primeiro quadro em 1080p é pesado para o limite de 1,5 Mbps: a tela engasga e depois firma.
   const t1 = Date.now();
   let screen;

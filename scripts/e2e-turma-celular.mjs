@@ -75,19 +75,35 @@ try {
     }, 100);
     return window.__turmaQA.startScreen(c.captureStream(10));
   });
-  await cel.locator("[data-turma-screen] video").waitFor({ timeout: 15000 });
+  await cel.locator("[data-turma-screen] > video").waitFor({ timeout: 15000 });
+  // A webcam do admin mora dentro da apresentação, no canto inferior direito, como na gravação.
+  const corner = async (page, label) => {
+    const m = await page.evaluate(() => {
+      const s = document.querySelector("[data-turma-screen]").getBoundingClientRect();
+      const w = document.querySelector("[data-turma-webcam] [data-turma-tile]")?.getBoundingClientRect();
+      return w && { largura: w.width / s.width, direita: (s.right - w.right) / s.width, baixo: (s.bottom - w.bottom) / s.height, video: Boolean(document.querySelector("[data-turma-webcam] video")?.videoWidth), copias: document.querySelectorAll("[data-professor]").length };
+    });
+    const near = (v, want) => Math.abs(v - want) < 0.01;
+    check(`${label}: webcam do admin dentro da apresentação, embaixo à direita`, Boolean(m) && near(m.largura, 0.2) && near(m.direita, 0.0125) && near(m.baixo, 0.022) && m.video && m.copias === 1, JSON.stringify(m));
+  };
   fits("tela, deitado", await look("tela-deitado", 839, 370), 370, 0.9);
+  await corner(cel, "deitado");
   fits("tela, em pé", await look("tela-pe", 412, 839), 839, 0.25);
+  await corner(cel, "em pé");
+  await corner(admin, "no computador do admin");
+  if (process.env.FOTO) await admin.screenshot({ path: `${process.env.FOTO}-admin.png` });
 
   console.log("— Tela cheia —");
   await cel.setViewportSize({ width: 839, height: 370 });
   await cel.getByRole("button", { name: "Tela cheia" }).click();
   const whole = async () => {
     const m = await look("cheia", 839, 370);
-    return m.stage.w === 839 && m.stage.h === 370 ? true : JSON.stringify(m.stage);
+    return m.stage.inside && m.stage.h === 370 && m.stage.w >= 656 ? true : JSON.stringify(m.stage);
   };
-  check("a tela apresentada cobre a janela inteira", (await whole()) === true);
-  const fit = await cel.locator("[data-turma-screen] video").evaluate((v) => getComputedStyle(v).objectFit);
+  const full = await whole();
+  check("a tela apresentada ocupa a altura inteira", full === true, String(full));
+  await corner(cel, "tela cheia");
+  const fit = await cel.locator("[data-turma-screen] > video").evaluate((v) => getComputedStyle(v).objectFit);
   check("sem cortar as bordas", fit === "contain", fit);
   const controls = cel.locator("[data-turma-full-controls]");
   await cel.waitForTimeout(3500);

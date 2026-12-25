@@ -185,6 +185,12 @@ export interface Recording {
 export const canRecord = () => typeof MediaRecorder === "function" && typeof AudioContext === "function";
 
 /**
+ * O Firefox só grava em VP8, no processador que já envia câmera e tela: medido em 25/12/2026,
+ * de 9 a 26 quadros por segundo em 1080p. Pelo VideoEncoder ficou pior (12), sem placa de vídeo.
+ */
+export const recordsSmoothly = () => FORMATS.some((f) => f.startsWith("video/mp4") && MediaRecorder.isTypeSupported(f));
+
+/**
  * Pergunta onde salvar e começa. `announce` avisa a turma antes do primeiro quadro: se o
  * aviso não sair, não grava. Devolve null se o professor desistiu de escolher o arquivo.
  */
@@ -266,13 +272,14 @@ export async function startRecording(room: Room, announce: () => Promise<void>, 
   };
 
   const paint = () => {
-    const admins = everyone(room).filter(isProfessor);
+    // Quem apresenta primeiro, depois este admin: a ponta do canto é de quem apresenta.
+    const presents = (p: Participant) => Number(Boolean(videoTrack(p, Track.Source.ScreenShare)));
+    const admins = everyone(room).filter(isProfessor).sort((a, b) => presents(b) - presents(a));
     ctx.fillStyle = "#0b0f14";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     const shared = admins.map((p) => videoTrack(p, Track.Source.ScreenShare)).find(Boolean) ?? null;
     const screen = watcher.get(shared);
     if (screen) draw(ctx, screen, 0, 0, canvas.width, canvas.height, true);
-    // Este admin primeiro: é ele quem fica no canto.
     const cameras = admins.flatMap((p) => {
       const track = videoTrack(p, Track.Source.Camera);
       return (p === room.localParticipant ? (track && self.videoWidth > 0 ? self : null) : watcher.get(track)) ?? [];
