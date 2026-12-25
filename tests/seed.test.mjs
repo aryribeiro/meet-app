@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { api, check, summary } from "./_helpers.mjs";
 
 const PORT = 3100;
@@ -14,6 +14,9 @@ process.env.BASE_URL = `http://127.0.0.1:${PORT}`;
 const env = { ...process.env };
 env.TURSO_DATABASE_URL = `file:${join(mkdtempSync(join(tmpdir(), "meet-seed-")), "t.db").replaceAll("\\", "/")}`;
 env.TURSO_AUTH_TOKEN = randomUUID();
+// Relay com segredo compartilhado (coturn use-auth-secret).
+env.TURN_URL = "turn:relay.invalid:3478";
+env.TURN_SECRET = randomUUID();
 const server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", String(PORT)], { env, stdio: "ignore" });
 
 const post = (path, body) => api(path, { method: "POST", body });
@@ -36,6 +39,14 @@ async function main() {
   check("troca da senha aceita", r.status === 200);
   r = await post("/api/rooms", { token });
   check("depois da troca, cria sala", r.status === 200 && typeof r.data?.roomId === "string");
+
+  r = await post("/api/ice", { roomId: r.data?.roomId, token: r.data?.hostToken });
+  const turn = r.data?.iceServers?.find((s) => s.username);
+  const horas = (Number(turn?.username.split(":")[0]) - Date.now() / 1000) / 3600;
+  check("credencial do relay vence em até 24 h", horas > 23 && horas <= 24, String(horas));
+  const assinatura = createHmac("sha1", env.TURN_SECRET).update(turn?.username ?? "").digest("base64");
+  check("credencial é a assinatura que o coturn confere", turn?.credential === assinatura);
+  check("o segredo do relay nunca sai do servidor", !JSON.stringify(r.data).includes(env.TURN_SECRET));
 
   // Limite de tentativas por endereço (na Vercel o cabeçalho não pode ser forjado).
   const de = (ip, password) =>

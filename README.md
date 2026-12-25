@@ -6,9 +6,9 @@
 privacidade real: a mídia vai ponta a ponta (WebRTC P2P, SRTP/DTLS) e **nunca passa
 pelo servidor**. A sinalização é uma caixa de correio efêmera no Turso (libSQL)
 consultada por polling HTTP — sem WebSocket, sem serviços de sinalização de
-terceiros, custo zero (Vercel Hobby + Turso free + TURN free tier).
+terceiros, custo zero (Vercel Hobby + Turso free + relay próprio na Oracle Cloud Always Free).
 
-Produção: **https://meet2026.vercel.app** · Versão atual: **v1.9.3** (histórico em
+Produção: **https://meet2026.vercel.app** · Versão atual: **v1.10.0** (histórico em
 [Releases](https://github.com/aryribeiro/meet-app/releases)).
 
 Validado em campo pelo autor: PC cabeado (fibra com CGNAT) ↔ celular 5G via relay,
@@ -154,8 +154,8 @@ npm install
 # TURSO_DATABASE_URL=libsql://<seu-banco>.turso.io
 # TURSO_AUTH_TOKEN=<token>
 # TURN_URL=turn:...,turn:...        (opcional; vírgula separa múltiplas URLs)
-# TURN_USERNAME=...                 (opcional)
-# TURN_CREDENTIAL=...               (opcional)
+# TURN_SECRET=...                   (coturn próprio: o app gera credenciais temporárias)
+# TURN_USERNAME= e TURN_CREDENTIAL= (só se usar um provedor com usuário e senha fixos)
 npm run dev
 ```
 
@@ -179,7 +179,7 @@ primeiro deploy: até lá, quem chegar antes consegue entrar no painel.
 | `STRESS=N npm run test:e2e` | O mesmo + N ciclos completos da escada nos dois lados ao mesmo tempo, vídeo vivo ao fim de cada ciclo |
 | `RELAY=1 npm run test:e2e` | O mesmo, com **relay-only forçado** — prova o caminho TURN de ponta a ponta |
 | `npm run qa:shots` | Capturas para QA visual: home, espera, conectado (desktop e celular), foto/inicial, badges da escada, chat com arquivo, apresentação, tela cheia |
-| `node scripts/turn-check.mjs` | O TURN configurado devolve relay candidates de verdade |
+| `node scripts/turn-check.mjs` | Cada caminho do relay, com tráfego de verdade: conecta, tempo de ida e volta, perda e vazão |
 | `npm run smoke:prod` | Smoke na URL de produção após o deploy |
 
 Os testes de chamada criam salas direto no banco — não dependem da senha do
@@ -207,29 +207,48 @@ no próprio lado — o mesmo que o usuário já pode fazer pela interface.
 
 - Cada sala é para **2 pessoas**; a terceira é recusada.
 - Login do painel: após 5 erros, o endereço espera 15 minutos.
-- A credencial do servidor de retransmissão só é entregue a quem está numa sala.
+- A credencial do servidor de retransmissão só é entregue a quem está numa sala e vence em 24 horas.
 - A chave da sala nunca vai no endereço das consultas ao servidor.
 
 ## TURN (necessário para 4G/5G/CGNAT e VPN)
 
 Sem TURN, chamadas entre redes sem caminho direto **não conectam** — o app
 detecta e explica. O relay só transporta tráfego **cifrado**: a criptografia
-ponta a ponta e o SAS continuam valendo. Opções:
+ponta a ponta e o SAS continuam valendo.
 
-1. **Metered.ca** (em uso; free ~0,5 GB/mês — consumido só por chamadas que
-   precisam do relay; P2P direto não gasta cota; 720p nos dois sentidos gasta
-   cerca de 19 MB por minuto): credenciais do painel em
-   [metered.ca/stun-turn](https://www.metered.ca/stun-turn), formato:
-   ```
-   TURN_URL=turn:global.relay.metered.ca:80,turn:global.relay.metered.ca:80?transport=tcp,turn:global.relay.metered.ca:443,turns:global.relay.metered.ca:443?transport=tcp
-   TURN_USERNAME=<username>
-   TURN_CREDENTIAL=<credential>
-   ```
-2. **coturn próprio** — ex.: Oracle Cloud Always Free (10 TB/mês, região de
-   São Paulo) ou VPS: `turnserver -a -u usuario:senha -r meet`. Migração =
-   trocar as 3 variáveis.
+**Em uso: coturn próprio na Oracle Cloud** (São Paulo, máquina do nível Always
+Free; até 10 TB de saída por mês). Dois roteiros criam tudo do zero e podem rodar
+de novo sem duplicar nada:
 
-Valide sempre com `node scripts/turn-check.mjs` antes de subir para produção.
+```bash
+oci setup bootstrap                     # uma vez: login no navegador
+bash infra/oracle/criar.sh              # rede, portas, máquina e IP fixo
+bash infra/oracle/instalar-coturn.sh    # coturn, firewall e atualizações automáticas
+```
+
+O segundo gera o segredo em `~/.oci/meet-relay.secret` (fora do repositório). No app:
+
+```
+TURN_URL=turn:<ip>:3478,turn:<ip>:3478?transport=tcp,turn:<ip>:443,turn:<ip>:443?transport=tcp
+TURN_SECRET=<conteúdo do arquivo>
+```
+
+O app nunca entrega o segredo: assina com ele um usuário que vence em 24 horas.
+O relay recusa redes internas e o serviço de metadados da nuvem.
+
+- **Ociosidade:** a Oracle pode recolher máquinas gratuitas paradas por 7 dias.
+  Se acontecer, rode os dois roteiros de novo e confira se o IP mudou; chamadas
+  com caminho direto continuam funcionando sem o relay.
+- **Sem TLS:** a porta 443 atende TURN comum. Uma rede que inspeciona o tráfego e
+  só aceita HTTPS verdadeiro ainda pode bloquear.
+- **Outro provedor:** `TURN_URL`, `TURN_USERNAME` e `TURN_CREDENTIAL`, sem `TURN_SECRET`.
+
+Valide antes de publicar, direto no servidor, e depois pelo site:
+
+```bash
+TURN_URL=... TURN_SECRET_FILE=~/.oci/meet-relay.secret node scripts/turn-check.mjs
+APP=https://meet2026.vercel.app node scripts/turn-check.mjs
+```
 
 ## Privacidade honesta
 
@@ -248,6 +267,5 @@ cartão na home (v1.9.0), prévia sem espelho (v1.9.2). Os pontos de extensão
 continuam prontos: novos recursos entram como handlers do canal direto, tracks
 por propósito e painéis novos, sem retrabalho na sinalização.
 
-Ideias anotadas, sem data: coturn próprio na Oracle Cloud (tira a cota do relay
-e reduz a latência) e, depois dele, 1080p opcional só para PC em chamada direta,
-com a escada 1080 → 720 → 360.
+Ideia anotada, sem data: 1080p opcional só para PC em chamada direta, com a
+escada 1080 → 720 → 360.
