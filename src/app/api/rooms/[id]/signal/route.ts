@@ -65,7 +65,8 @@ export async function GET(
   await prepareLight();
   const { id } = await ctx.params;
   const url = new URL(req.url);
-  const token = url.searchParams.get("token");
+  // Cabeçalho, nunca na URL: endereços ficam nos registros de acesso.
+  const token = req.headers.get("x-room-token");
   const afterRaw = url.searchParams.get("after");
   const after = afterRaw ? Number.parseInt(afterRaw, 10) : 0;
   if (!Number.isFinite(after) || after < 0) return badRequest("Cursor inválido.");

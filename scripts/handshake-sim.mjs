@@ -13,7 +13,7 @@ async function pollUntil(roomId, token, after, predicate, timeoutMs = 15000) {
   let cursor = after;
   const got = [];
   while (Date.now() - start < timeoutMs) {
-    const r = await api(`/api/rooms/${roomId}/signal?token=${token}&after=${cursor}`);
+    const r = await api(`/api/rooms/${roomId}/signal?after=${cursor}`, { headers: { "x-room-token": token } });
     if (r.status === 200 && r.data?.messages?.length) {
       for (const m of r.data.messages) {
         got.push(m);

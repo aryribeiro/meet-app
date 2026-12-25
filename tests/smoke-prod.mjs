@@ -63,7 +63,7 @@ async function main() {
     method: "POST",
     body: { token: hostToken, payload: JSON.stringify({ kind: "smoke" }) },
   });
-  r = await api(`/api/rooms/${roomId}/signal?token=${guestToken}&after=0`);
+  r = await api(`/api/rooms/${roomId}/signal?after=0`, { headers: { "x-room-token": guestToken } });
   check("sinalização atravessa em produção", r.status === 200 && r.data?.messages?.length === 1);
 
   r = await api(`/api/rooms/${roomId}/end`, { method: "POST", body: { token: hostToken } });

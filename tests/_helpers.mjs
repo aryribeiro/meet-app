@@ -71,10 +71,10 @@ export async function createRoomViaDb(roomPassword = null) {
   return { roomId, hostToken };
 }
 
-export async function api(path, { method = "GET", body } = {}) {
+export async function api(path, { method = "GET", body, headers = {} } = {}) {
   const res = await fetch(`${base()}${path}`, {
     method,
-    headers: body ? { "content-type": "application/json" } : undefined,
+    headers: body ? { "content-type": "application/json", ...headers } : headers,
     body: body ? JSON.stringify(body) : undefined,
   });
   let data = null;

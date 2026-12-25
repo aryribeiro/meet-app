@@ -202,8 +202,8 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
         const saved = sessionStorage.getItem(`meet-guest-${id}`);
         if (saved) {
           const probe = await fetch(
-            `/api/rooms/${id}/signal?token=${saved}&after=0`,
-            { cache: "no-store" },
+            `/api/rooms/${id}/signal?after=0`,
+            { cache: "no-store", headers: { "x-room-token": saved } },
           );
           if (probe.ok) {
             await enter("guest", saved);

@@ -72,12 +72,15 @@ async function main() {
     body: { token: hostToken, payload: JSON.stringify({ kind: "ping" }) },
   });
   check("anfitrião posta sinalização", r.status === 200);
-  r = await api(`/api/rooms/${roomId}/signal?token=${guestToken}&after=0`);
+  r = await api(`/api/rooms/${roomId}/signal?after=0`, { headers: { "x-room-token": guestToken } });
   check(
     "convidado recebe a mensagem",
     r.status === 200 && r.data?.messages?.length === 1,
     JSON.stringify(r.data),
   );
+
+  r = await api(`/api/rooms/${roomId}/signal?token=${guestToken}&after=0`);
+  check("token no endereço não é mais aceito (401)", r.status === 401);
 
   console.log("\n— Credencial do relay só para quem está na sala —");
   const semSegredo = (d) => Array.isArray(d?.iceServers) && d.iceServers.every((s) => !s.username && !s.credential);
@@ -100,7 +103,7 @@ async function main() {
   check("qualquer participante encerra", r.status === 200);
   r = await api(`/api/rooms/${roomId}`);
   check("sala encerrada some (404)", r.status === 404);
-  r = await api(`/api/rooms/${roomId}/signal?token=${hostToken}&after=0`);
+  r = await api(`/api/rooms/${roomId}/signal?after=0`, { headers: { "x-room-token": hostToken } });
   check("sinalização morre com a sala (401)", r.status === 401);
 
   console.log("\n— Expiração por inatividade (forçada via banco) —");

@@ -94,8 +94,8 @@ export class SignalingChannel {
     }
     try {
       const res = await fetch(
-        `/api/rooms/${this.opts.roomId}/signal?token=${this.opts.token}&after=${this.cursor}`,
-        { cache: "no-store" },
+        `/api/rooms/${this.opts.roomId}/signal?after=${this.cursor}`,
+        { cache: "no-store", headers: { "x-room-token": this.opts.token } },
       );
       if (res.status === 401 || res.status === 404) {
         this.die("expired");
