@@ -9,9 +9,22 @@ import type { TurmaSession } from "@/app/sala/[id]/page";
 import { MicIcon } from "@/components/MicIcon";
 import { useMirrorPreference } from "@/lib/client/mirror";
 import { useTurma, type TurmaMessage, type TurmaPerson } from "@/lib/client/useTurma";
+import { canRecord } from "@/lib/client/turmaMedia";
 import { CHAT_MAX_CHARS } from "@/lib/shared/constants";
+import { frameLines } from "@/lib/shared/video";
 
-function Video({ track, contain = false, mirror = false }: { track: Track; contain?: boolean; mirror?: boolean }) {
+function Video({
+  track,
+  contain = false,
+  mirror = false,
+  onLines,
+}: {
+  track: Track;
+  contain?: boolean;
+  mirror?: boolean;
+  /** Definição real da imagem, a cada mudança. */
+  onLines?: (lines: number) => void;
+}) {
   const ref = useRef<HTMLVideoElement | null>(null);
   useEffect(() => {
     const el = ref.current;
@@ -22,6 +35,7 @@ function Video({ track, contain = false, mirror = false }: { track: Track; conta
   return (
     <video
       ref={ref}
+      onResize={(e) => onLines?.(frameLines(e.currentTarget.videoWidth, e.currentTarget.videoHeight))}
       autoPlay
       playsInline
       muted
@@ -42,11 +56,13 @@ function PersonTile({
   mirror,
   big = false,
   actions,
+  onLines,
 }: {
   p: TurmaPerson;
   mirror: boolean;
   big?: boolean;
   actions?: ReactNode;
+  onLines?: (lines: number) => void;
 }) {
   return (
     <div
@@ -57,7 +73,7 @@ function PersonTile({
       }`}
     >
       {p.camera ? (
-        <Video track={p.camera} mirror={p.me && mirror} />
+        <Video track={p.camera} mirror={p.me && mirror} onLines={onLines} />
       ) : (
         <div className="flex h-full items-center justify-center text-2xl font-bold text-[color:var(--color-ink-dim)]">
           {p.name.slice(0, 1).toUpperCase()}
@@ -118,6 +134,59 @@ function RoundButton({
       {children}
     </button>
   );
+}
+
+/** Canto do palco: a definição que chega e, logo abaixo, quantos pedem a palavra. */
+function StageCorner({ lines, hands }: { lines: number; hands: number }) {
+  return (
+    <div className="pointer-events-none absolute right-2 top-2 flex flex-col items-end gap-1.5">
+      {lines > 0 && (
+        <span data-turma-lines={lines} className="rounded-md bg-black/60 px-2 py-0.5 text-xs font-semibold text-[color:var(--color-ok)]">
+          {lines}p
+        </span>
+      )}
+      <span role="status">
+        {hands > 0 && (
+          <span
+            data-turma-hands={hands}
+            aria-label={hands === 1 ? "1 aluno com a mão levantada" : `${hands} alunos com a mão levantada`}
+            className="block rounded-md bg-black/70 px-2 py-0.5 text-lg font-bold text-[color:var(--color-warn)]"
+          >
+            ✋ {hands}
+          </span>
+        )}
+      </span>
+    </div>
+  );
+}
+
+/** Conta algo que muda com o relógio (contagem da foto, tempo de gravação). */
+function useNow(active: boolean, everyMs: number): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return;
+    setNow(Date.now());
+    const t = setInterval(() => setNow(Date.now()), everyMs);
+    return () => clearInterval(t);
+  }, [active, everyMs]);
+  return now;
+}
+
+function PhotoCountdown({ at }: { at: number }) {
+  const left = Math.ceil((at - useNow(true, 100)) / 1000);
+  return (
+    <div data-turma-photo role="status" className="pointer-events-none fixed inset-x-0 top-6 z-50 flex justify-center">
+      <p className="rounded-2xl bg-black/80 px-6 py-3 text-2xl font-bold text-white">
+        📸 {left > 0 ? `Foto da turma em ${left}…` : "Pronto! Montando a foto…"}
+      </p>
+    </div>
+  );
+}
+
+function RecordingClock({ since }: { since: number }) {
+  const s = Math.max(0, Math.floor((useNow(true, 1000) - since) / 1000));
+  const two = (n: number) => String(n).padStart(2, "0");
+  return <>{s >= 3600 ? `${Math.floor(s / 3600)}:` : ""}{two(Math.floor(s / 60) % 60)}:{two(s % 60)}</>;
 }
 
 function Chat({ messages, onSend }: { messages: TurmaMessage[]; onSend: (text: string) => boolean }) {
@@ -195,12 +264,14 @@ export function TurmaScreen({
 }) {
   const professor = session.role === "professor";
   const turma = useTurma({ ...session, professor, encryptionKey, stream: profile.stream, onEnd });
-  const { people, micsLocked, notice, setNotice } = turma;
+  const { people, micsLocked, entryLocked, notice, setNotice, recordingSince } = turma;
   const [mirror] = useMirrorPreference();
   const [showClass, setShowClass] = useState(true);
   const [showChat, setShowChat] = useState(false);
   const [read, setRead] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [lines, setLines] = useState(0);
+  const recordingNow = people.some((p) => p.recording);
   const [copied, setCopied] = useState(false);
 
   const me = people.find((p) => p.me);
@@ -229,7 +300,7 @@ export function TurmaScreen({
     return () => clearTimeout(t);
   }, [notice, setNotice]);
 
-  async function control(acao: "travar" | "liberar" | "remover", alvo?: string) {
+  async function control(acao: "travar" | "liberar" | "trancar" | "destrancar" | "remover", alvo?: string) {
     setBusy(true);
     const res = await fetch(`/api/rooms/${roomId}/turma/controle`, {
       method: "POST",
@@ -237,12 +308,15 @@ export function TurmaScreen({
       body: JSON.stringify({ token: hostToken, acao, ...(alvo ? { alvo } : {}) }),
     }).catch(() => null);
     if (!res?.ok) setNotice("Não funcionou. Tente de novo.");
+    else if (acao === "remover" && !entryLocked) setNotice("Pronto. Para a pessoa não voltar por outro navegador, tranque a entrada.");
     setBusy(false);
   }
 
   async function leave() {
     if (professor) {
       if (!window.confirm("Encerrar a aula para todos?")) return;
+      // Fecha o arquivo antes de a aula acabar.
+      await turma.stopRecording().catch(() => undefined);
       const res = await fetch(`/api/rooms/${roomId}/end`, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -294,7 +368,7 @@ export function TurmaScreen({
         <h1 className="text-xl font-bold">🎓 Aula</h1>
         <span data-turma-count={people.length} className="text-[color:var(--color-ink-dim)]">
           {students.length} {students.length === 1 ? "aluno" : "alunos"}
-          {hands > 0 && ` · ✋ ${hands}`}
+          {entryLocked && " · 🔒 entrada trancada"}
         </span>
         {turma.state !== "connected" && (
           <span className="text-[color:var(--color-warn)]">{turma.state === "connecting" ? "Entrando…" : "Reconectando…"}</span>
@@ -318,6 +392,19 @@ export function TurmaScreen({
         )}
       </header>
 
+      {turma.photoAt !== null && <PhotoCountdown at={turma.photoAt} />}
+      {recordingNow && (
+        <p role="status" data-turma-recording className="rounded-lg bg-[color:var(--color-panel)] px-4 py-2 text-sm">
+          <span className="text-[color:var(--color-danger)]">●</span>{" "}
+          {recordingSince !== null ? (
+            <>
+              Gravando no seu computador <RecordingClock since={recordingSince} />
+            </>
+          ) : (
+            "Esta aula está sendo gravada pelo professor."
+          )}
+        </p>
+      )}
       {notice && (
         <p role="status" className="rounded-lg bg-[color:var(--color-panel)] px-4 py-2 text-sm text-[color:var(--color-warn)]">
           {notice}
@@ -338,7 +425,8 @@ export function TurmaScreen({
               data-turma-screen
               className="relative aspect-video w-full max-w-[calc((100vh-19rem)*16/9)] overflow-hidden rounded-xl bg-black ring-1 ring-[color:var(--color-brand)] max-sm:max-w-none"
             >
-              <Video track={presenter.screen} contain />
+              <Video track={presenter.screen} contain onLines={setLines} />
+              <StageCorner lines={lines} hands={hands} />
               <span className="absolute bottom-2 left-2 rounded-lg bg-black/60 px-3 py-1 text-sm">🖥️ {presenter.name}</span>
             </div>
             <div className="flex w-56 shrink-0 flex-col gap-3 max-sm:w-full max-sm:flex-row">
@@ -348,9 +436,14 @@ export function TurmaScreen({
             </div>
           </>
         ) : professors.length > 0 ? (
-          professors.map((p) => (
+          professors.map((p, i) => (
             <div key={p.id} className="w-full max-w-[calc((100vh-19rem)*16/9)] max-sm:max-w-none">
-              <PersonTile p={p} mirror={mirror} big />
+              <PersonTile
+                p={p}
+                mirror={mirror}
+                big
+                {...(i === 0 ? { onLines: setLines, actions: <StageCorner lines={p.camera ? lines : 0} hands={hands} /> } : {})}
+              />
             </div>
           ))
         ) : (
@@ -406,6 +499,44 @@ export function TurmaScreen({
             className={`h-12 rounded-full px-4 text-sm disabled:opacity-50 ${micsLocked ? "bg-[color:var(--color-danger)]/80 text-white" : "bg-[color:var(--color-panel-2)] hover:bg-[color:var(--color-line)]"}`}
           >
             {micsLocked ? "Liberar microfones" : "Mutar todos"}
+          </button>
+        )}
+        {professor && (
+          <button
+            type="button"
+            disabled={busy}
+            title={entryLocked ? "Deixar gente nova entrar" : "Ninguém novo entra; quem já esteve na aula pode voltar"}
+            onClick={() => void control(entryLocked ? "destrancar" : "trancar")}
+            className={`h-12 rounded-full px-4 text-sm disabled:opacity-50 ${entryLocked ? "bg-[color:var(--color-danger)]/80 text-white" : "bg-[color:var(--color-panel-2)] hover:bg-[color:var(--color-line)]"}`}
+          >
+            {entryLocked ? "Abrir a entrada" : "Trancar a entrada"}
+          </button>
+        )}
+        {professor && (
+          <RoundButton
+            title="Foto da turma"
+            disabled={turma.state !== "connected" || turma.photoAt !== null}
+            onClick={() => void turma.takePhoto()}
+          >
+            📸
+          </RoundButton>
+        )}
+        {canPresent && canRecord() && (
+          <button
+            type="button"
+            title={recordingSince === null ? "Gravar a aula no meu computador" : "Parar de gravar"}
+            aria-label={recordingSince === null ? "Gravar a aula no meu computador" : "Parar de gravar"}
+            disabled={turma.state !== "connected" || (recordingNow && recordingSince === null)}
+            onClick={() => void (recordingSince === null ? turma.record() : turma.stopRecording())}
+            className={`h-12 rounded-full px-4 text-sm disabled:opacity-50 ${recordingSince !== null ? "bg-[color:var(--color-danger)]/80 text-white" : "bg-[color:var(--color-panel-2)] hover:bg-[color:var(--color-line)]"}`}
+          >
+            {recordingSince === null ? (
+              <>
+                <span className="text-[color:var(--color-danger)]">●</span> Gravar
+              </>
+            ) : (
+              "■ Parar gravação"
+            )}
           </button>
         )}
         <RoundButton danger title={professor ? "Encerrar a aula" : "Sair da aula"} onClick={() => void leave()}>

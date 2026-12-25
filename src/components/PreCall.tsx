@@ -249,6 +249,12 @@ export function PreCall({
         </p>
       )}
 
+      {turma && (
+        <p className="text-sm text-[color:var(--color-ink-dim)]">
+          O professor pode gravar a aula e tirar uma foto da turma. Quando isso acontece, aparece um aviso na sua tela.
+        </p>
+      )}
+
       <button
         type="button"
         disabled={!canJoin}

@@ -13,11 +13,41 @@ export function turmaServer(): { url: string; secret: string } | null {
   return LIVEKIT_URL && LIVEKIT_SECRET ? { url: LIVEKIT_URL.trim(), secret: LIVEKIT_SECRET.trim() } : null;
 }
 
-/** A sala é de turma? Devolve se os microfones dos alunos estão travados; null = não é. */
-export async function turmaState(roomId: string): Promise<{ micsLocked: boolean } | null> {
-  const res = await db().execute({ sql: "SELECT mics_locked FROM classes WHERE room_id = ?", args: [roomId] });
+/** A sala é de turma? Devolve o que o professor travou; null = não é. */
+export async function turmaState(roomId: string): Promise<{ micsLocked: boolean; entryLocked: boolean } | null> {
+  const res = await db().execute({ sql: "SELECT mics_locked, entry_locked FROM classes WHERE room_id = ?", args: [roomId] });
   const row = res.rows[0];
-  return row ? { micsLocked: Number(row["mics_locked"]) === 1 } : null;
+  return row ? { micsLocked: Number(row["mics_locked"]) === 1, entryLocked: Number(row["entry_locked"]) === 1 } : null;
+}
+
+/** Todas as telas ficam sabendo o que está travado. */
+async function announce(roomId: string): Promise<void> {
+  await rooms().updateRoomMetadata(roomId, JSON.stringify(await turmaState(roomId)));
+}
+
+/** Tranca ou abre a entrada. Quem já entrou nesta aula continua podendo voltar. */
+export async function setEntryLock(roomId: string, locked: boolean): Promise<void> {
+  await db().execute({ sql: "UPDATE classes SET entry_locked = ? WHERE room_id = ?", args: [locked ? 1 : 0, roomId] });
+  await announce(roomId);
+}
+
+/**
+ * Anota a chegada do aluno; false = a entrada está trancada e ele nunca esteve aqui.
+ * Conferir e anotar é um comando só: quem chega no instante da trava não passa no meio.
+ */
+export async function admitStudent(roomId: string, identity: string): Promise<boolean> {
+  const [, seen] = await db().batch(
+    [
+      {
+        sql: `INSERT OR IGNORE INTO class_people (room_id, person)
+              SELECT room_id, ? FROM classes WHERE room_id = ? AND entry_locked = 0`,
+        args: [identity, roomId],
+      },
+      { sql: "SELECT 1 FROM class_people WHERE room_id = ? AND person = ?", args: [roomId, identity] },
+    ],
+    "write",
+  );
+  return (seen?.rows.length ?? 0) > 0;
 }
 
 /** Vaga do aluno: o mesmo navegador volta sempre com ela, e só ele conhece o código que a gera. */
@@ -118,7 +148,7 @@ export async function setAllMics(roomId: string, locked: boolean): Promise<void>
     "write",
   );
   const live = rooms();
-  await live.updateRoomMetadata(roomId, JSON.stringify({ micsLocked: locked }));
+  await announce(roomId);
   const people = await live.listParticipants(roomId);
   // Quem saiu entre a lista e o pedido não pode derrubar a trava dos outros.
   const students = people.filter((p) => !p.identity.startsWith(TURMA_PROFESSOR));

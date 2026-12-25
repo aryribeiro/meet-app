@@ -27,6 +27,7 @@ export interface TurmaSession {
   token: string;
   role: TurmaRole;
   micsLocked: boolean;
+  entryLocked: boolean;
 }
 
 interface JoinedSession {

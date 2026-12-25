@@ -18,6 +18,18 @@ import {
   type RemoteTrackPublication,
 } from "livekit-client";
 import { captureScreen } from "@/lib/client/media";
+import {
+  PHOTO_COUNTDOWN_MS,
+  PHOTO_TOPIC,
+  audible,
+  isProfessor,
+  photoDesk,
+  selfPortrait,
+  sendPortrait,
+  startRecording,
+  type PhotoDesk,
+  type Recording,
+} from "@/lib/client/turmaMedia";
 import { newChatId, parseChatPayload, sanitizeChatText } from "@/lib/shared/chat";
 import {
   TURMA_PROFESSOR,
@@ -40,6 +52,8 @@ export interface TurmaPerson {
   speaking: boolean;
   /** Quando levantou a mão (0 = não levantou): a fila respeita a ordem. */
   handAt: number;
+  /** Professor gravando a aula agora. */
+  recording: boolean;
 }
 
 export interface TurmaMessage {
@@ -57,6 +71,7 @@ export interface TurmaOptions {
   token: string;
   professor: boolean;
   micsLocked: boolean;
+  entryLocked: boolean;
   encryptionKey: string;
   stream: MediaStream;
   onEnd: (title: string, body: string) => void;
@@ -83,6 +98,7 @@ function person(p: Participant, room: Room): TurmaPerson {
     micAllowed: sources.length === 0 || sources.includes(2),
     speaking: p.isSpeaking,
     handAt: Number(p.attributes["mao"]) || 0,
+    recording: isProfessor(p) && p.attributes["gravando"] === "1",
   };
 }
 
@@ -92,6 +108,12 @@ export function useTurma(opts: TurmaOptions) {
   const [people, setPeople] = useState<TurmaPerson[]>([]);
   const [state, setState] = useState<"connecting" | "connected" | "reconnecting">("connecting");
   const [micsLocked, setMicsLocked] = useState(opts.micsLocked);
+  const [entryLocked, setEntryLocked] = useState(opts.entryLocked);
+  /** Hora do clique da foto da turma (null = nenhuma). */
+  const [photoAt, setPhotoAt] = useState<number | null>(null);
+  const [recordingSince, setRecordingSince] = useState<number | null>(null);
+  const recordingRef = useRef<Recording | null>(null);
+  const deskRef = useRef<PhotoDesk | null>(null);
   const [messages, setMessages] = useState<TurmaMessage[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const onEndRef = useRef(opts.onEnd);
@@ -134,13 +156,27 @@ export function useTurma(opts: TurmaOptions) {
     // voz com rótulo de câmera; esta é a segunda barreira, caso uma versão futura deixe passar.
     const audio = (track: RemoteTrack, pub: RemoteTrackPublication, from: Participant, on: boolean) => {
       if (track.kind !== Track.Kind.Audio) return;
-      const allowed =
-        pub.source === Track.Source.Microphone ||
-        (pub.source === Track.Source.ScreenShareAudio && from.identity.startsWith(TURMA_PROFESSOR));
-      if (on && !allowed) return pub.setSubscribed(false);
+      if (on && !audible(pub.source, from)) return pub.setSubscribed(false);
       if (on) document.body.appendChild(track.attach()).setAttribute("data-turma-audio", "1");
       else for (const el of track.detach()) el.remove();
     };
+    // O professor pediu a foto: contagem na tela e, no fim dela, uma foto da própria câmera.
+    let posing = false;
+    const portrait = (to: string) => {
+      if (posing) return;
+      posing = true;
+      const at = Date.now() + PHOTO_COUNTDOWN_MS;
+      setPhotoAt(at);
+      const camera = stream.getVideoTracks()[0];
+      void (camera ? selfPortrait(camera, at) : Promise.resolve(null))
+        .then((photo) => (photo && !left ? sendPortrait(room, photo, to) : undefined))
+        .catch(() => undefined)
+        .finally(() => {
+          posing = false;
+          if (!left) setPhotoAt(null);
+        });
+    };
+    if (professor) deskRef.current = photoDesk(room);
     for (const e of [
       RoomEvent.ParticipantConnected,
       RoomEvent.ParticipantDisconnected,
@@ -167,12 +203,18 @@ export function useTurma(opts: TurmaOptions) {
       })
       .on(RoomEvent.RoomMetadataChanged, (raw) => {
         try {
-          setMicsLocked((JSON.parse(raw) as { micsLocked?: boolean }).micsLocked === true);
+          const meta = JSON.parse(raw) as { micsLocked?: boolean; entryLocked?: boolean };
+          setMicsLocked(meta.micsLocked === true);
+          setEntryLocked(meta.entryLocked === true);
         } catch {
           // metadado vazio
         }
       })
       .on(RoomEvent.DataReceived, (bytes, from, _kind, topic) => {
+        if (topic === PHOTO_TOPIC && from && isProfessor(from)) {
+          portrait(from.identity);
+          return;
+        }
         if (topic !== CHAT_TOPIC || !from) return;
         try {
           const msg = parseChatPayload(JSON.parse(new TextDecoder().decode(bytes)));
@@ -242,6 +284,9 @@ export function useTurma(opts: TurmaOptions) {
 
     return () => {
       left = true;
+      // A gravação termina e o arquivo é fechado mesmo se a conexão caiu.
+      void recordingRef.current?.stop();
+      recordingRef.current = null;
       if (timer) clearTimeout(timer);
       void room.disconnect();
       worker.terminate();
@@ -313,12 +358,67 @@ export function useTurma(opts: TurmaOptions) {
     return true;
   }, []);
 
+  const stopRecording = useCallback(async () => {
+    const rec = recordingRef.current;
+    if (!rec) return;
+    recordingRef.current = null;
+    setRecordingSince(null);
+    await rec.stop();
+    await roomRef.current?.localParticipant.setAttributes({ gravando: "" }).catch(() => undefined);
+    setNotice("Gravação salva no seu computador.");
+  }, []);
+
+  const record = useCallback(async () => {
+    const room = roomRef.current;
+    if (!room || recordingRef.current) return;
+    try {
+      const rec = await startRecording(
+        room,
+        () => room.localParticipant.setAttributes({ gravando: "1" }),
+        () => {
+          setNotice("A gravação parou: não foi possível escrever no arquivo. Confira o espaço em disco.");
+          void recordingRef.current?.stop().catch(() => undefined);
+          recordingRef.current = null;
+          setRecordingSince(null);
+          void room.localParticipant.setAttributes({ gravando: "" }).catch(() => undefined);
+        },
+      );
+      if (!rec) return;
+      recordingRef.current = rec;
+      setRecordingSince(rec.since);
+    } catch {
+      void room.localParticipant.setAttributes({ gravando: "" }).catch(() => undefined);
+      setNotice("Não foi possível gravar neste navegador. Use o Chrome ou o Edge no computador.");
+    }
+  }, []);
+
+  // Fechar a aba no meio da gravação perderia o fim dela: o navegador pergunta antes.
+  useEffect(() => {
+    if (recordingSince === null) return;
+    const ask = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [recordingSince]);
+
+  const takePhoto = useCallback(async () => {
+    const desk = deskRef.current;
+    if (!desk) return;
+    setPhotoAt(Date.now() + PHOTO_COUNTDOWN_MS);
+    try {
+      const { people: n, sharp } = await desk.take(stream.getVideoTracks()[0]);
+      setNotice(`Foto salva: ${n} ${n === 1 ? "pessoa" : "pessoas"}${sharp < n ? `, ${sharp} em alta definição` : ", todas em alta definição"}.`);
+    } catch {
+      setNotice("A foto não saiu. Tente de novo.");
+    }
+    setPhotoAt(null);
+  }, [stream]);
+
   // Gancho dos testes: tela de mentira e números reais do que chega.
   useEffect(() => {
     (window as unknown as Record<string, unknown>)["__turmaQA"] = { room: () => roomRef.current, startScreen, stopScreen };
   }, [startScreen, stopScreen]);
 
-  return { people, state, micsLocked, messages, notice, setNotice, toggleMic, toggleHand, startScreen, stopScreen, sendMessage };
+  return { people, state, micsLocked, entryLocked, photoAt, takePhoto, recordingSince, record, stopRecording, messages, notice, setNotice, toggleMic, toggleHand, startScreen, stopScreen, sendMessage };
 }
 
 async function publishMic(room: Room, stream: MediaStream): Promise<void> {

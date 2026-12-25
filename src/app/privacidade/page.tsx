@@ -114,6 +114,11 @@ export default function PrivacyPage() {
               página devolve a sua vaga e mantém o que o professor decidiu.
             </li>
             <li>
+              <strong className="text-[color:var(--color-ink)]">Gravação e foto da turma:</strong> só o
+              professor faz, e todos veem um aviso na tela. O arquivo é criado e salvo no computador
+              dele; nenhum servidor nosso recebe cópia que consiga abrir.
+            </li>
+            <li>
               <strong className="text-[color:var(--color-ink)]">Não há código de 6 dígitos:</strong> ele
               só existe na conversa a dois.
             </li>

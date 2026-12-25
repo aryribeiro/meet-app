@@ -90,6 +90,10 @@ export function ensureSchema(): Promise<void> {
       ],
       "write",
     );
+    // Coluna que veio depois da tabela: na segunda vez ela já existe.
+    await c.execute("ALTER TABLE classes ADD COLUMN entry_locked INTEGER NOT NULL DEFAULT 0").catch((err: unknown) => {
+      if (!/duplicate column/i.test(String(err))) throw err;
+    });
 
     // Semeia o operador se ainda não existir (primeira execução do app).
     const existing = await c.execute("SELECT id FROM operator WHERE id = 1");

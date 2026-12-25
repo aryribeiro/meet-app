@@ -1,0 +1,449 @@
+// Gravação e foto da aula. Tudo é montado no computador do professor e salvo nele:
+// nada disto passa por servidor nosso.
+import { RemoteVideoTrack, Track, type LocalTrack, type Participant, type RemoteTrack, type Room } from "livekit-client";
+import { frameLines, isPortrait } from "@/lib/shared/video";
+import { TURMA_PROFESSOR, recordTiles } from "@/lib/shared/turma";
+
+export const isProfessor = (p: Participant) => p.identity.startsWith(TURMA_PROFESSOR);
+
+/** O que pode ser ouvido: microfone de qualquer um; som de tela, só de professor. */
+export const audible = (source: Track.Source, from: Participant) =>
+  source === Track.Source.Microphone || (source === Track.Source.ScreenShareAudio && isProfessor(from));
+
+const everyone = (room: Room): Participant[] =>
+  [room.localParticipant, ...room.remoteParticipants.values()].sort((a, b) => Number(isProfessor(b)) - Number(isProfessor(a)));
+
+const videoTrack = (p: Participant, source: Track.Source) => {
+  const pub = p.getTrackPublication(source);
+  return pub && !pub.isMuted ? ((pub.track as RemoteTrack | LocalTrack | undefined) ?? null) : null;
+};
+
+interface Watched {
+  video: HTMLVideoElement;
+  release: () => void;
+}
+
+/**
+ * Imagens abertas fora da página, no tamanho pedido. Ficam vivas com a aba escondida (o
+ * professor apresenta de outra janela) e com as miniaturas escondidas.
+ */
+class Watcher {
+  private readonly open = new Map<MediaStreamTrack, Watched>();
+
+  /** Diz quais imagens interessam agora; as outras são soltas. */
+  keep(tracks: Array<{ track: RemoteTrack | LocalTrack; width: number; height: number }>): void {
+    const wanted = new Set(tracks.map((t) => t.track.mediaStreamTrack));
+    for (const [media, w] of this.open) {
+      if (wanted.has(media)) continue;
+      w.release();
+      this.open.delete(media);
+    }
+    for (const { track, width, height } of tracks) {
+      if (this.open.has(track.mediaStreamTrack)) continue;
+      const video = document.createElement("video");
+      video.muted = true;
+      video.playsInline = true;
+      video.srcObject = new MediaStream([track.mediaStreamTrack]);
+      void video.play().catch(() => undefined);
+      const info = {
+        element: video,
+        width: () => width,
+        height: () => height,
+        visible: true,
+        // Como janela flutuante: a biblioteca não pausa quando a aba some da frente.
+        pictureInPicture: true,
+        visibilityChangedAt: undefined,
+        observe: () => undefined,
+        stopObserving: () => undefined,
+      };
+      const remote = track instanceof RemoteVideoTrack && track.isAdaptiveStream ? track : null;
+      remote?.observeElementInfo(info);
+      this.open.set(track.mediaStreamTrack, {
+        video,
+        release: () => {
+          remote?.stopObservingElementInfo(info);
+          video.srcObject = null;
+        },
+      });
+    }
+  }
+
+  get(track: RemoteTrack | LocalTrack | null): HTMLVideoElement | null {
+    const video = track && this.open.get(track.mediaStreamTrack)?.video;
+    return video && video.videoWidth > 0 ? video : null;
+  }
+
+  close(): void {
+    this.keep([]);
+  }
+}
+
+type Picture = HTMLVideoElement | ImageBitmap;
+const sizeOf = (p: Picture): [number, number] => (p instanceof HTMLVideoElement ? [p.videoWidth, p.videoHeight] : [p.width, p.height]);
+
+/** Preenche o quadro; celular em pé (e tela) entra inteiro, sem cortar cabeça nem texto. */
+function draw(ctx: CanvasRenderingContext2D, pic: Picture, x: number, y: number, w: number, h: number, whole = false): void {
+  const [pw, ph] = sizeOf(pic);
+  if (!pw || !ph) return;
+  const scale = whole || isPortrait(pw, ph) ? Math.min(w / pw, h / ph) : Math.max(w / pw, h / ph);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, w, h);
+  ctx.clip();
+  ctx.drawImage(pic, x + (w - pw * scale) / 2, y + (h - ph * scale) / 2, pw * scale, ph * scale);
+  ctx.restore();
+}
+
+function label(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, w: number, h: number, size: number): void {
+  ctx.fillStyle = "rgba(0,0,0,.6)";
+  ctx.fillRect(x, y + h - size * 1.5, w, size * 1.5);
+  ctx.fillStyle = "#fff";
+  ctx.font = `${size}px system-ui, sans-serif`;
+  let shown = text;
+  while (shown.length > 1 && ctx.measureText(shown).width > w - size) shown = shown.slice(0, -1);
+  ctx.fillText(shown, x + size / 2, y + h - size * 0.45);
+}
+
+const stamp = () => {
+  const d = new Date();
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}-${two(d.getHours())}h${two(d.getMinutes())}`;
+};
+
+function download(blob: Blob, name: string): void {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+}
+
+// ---------------------------------------------------------------- gravação
+
+const FPS = 15;
+const VIDEO_BITRATE = 2_500_000;
+/** De quanto em quanto tempo o que foi gravado passa a existir de verdade no disco. */
+const COMMIT_MS = 5 * 60_000;
+// MP4 abre em qualquer aparelho; WebM é o que o Firefox sabe gravar.
+const FORMATS = [
+  "video/mp4;codecs=avc1.640028,mp4a.40.2",
+  "video/mp4;codecs=avc1.4D0028,mp4a.40.2",
+  "video/webm;codecs=vp8,opus",
+  "video/webm",
+];
+
+interface FileHandle {
+  createWritable(o?: { keepExistingData?: boolean }): Promise<{
+    write(data: Blob): Promise<void>;
+    seek(at: number): Promise<void>;
+    close(): Promise<void>;
+  }>;
+}
+type SavePicker = (o: { suggestedName: string; types: Array<{ description: string; accept: Record<string, string[]> }> }) => Promise<FileHandle>;
+
+interface Sink {
+  add(blob: Blob): void;
+  finish(): Promise<void>;
+}
+
+/** Vai gravando direto no arquivo escolhido: aula longa não enche a memória. */
+async function diskSink(handle: FileHandle, onError: () => void): Promise<Sink> {
+  let writer = await handle.createWritable();
+  let size = 0;
+  let committed = Date.now();
+  let broken = false;
+  let queue: Promise<void> = Promise.resolve();
+  const step = (fn: () => Promise<void>) => {
+    queue = queue.then(fn).catch(() => {
+      if (!broken) onError();
+      broken = true;
+    });
+    return queue;
+  };
+  return {
+    add: (blob) =>
+      void step(async () => {
+        if (broken) return;
+        await writer.write(blob);
+        size += blob.size;
+        if (Date.now() - committed < COMMIT_MS) return;
+        // Fecha e reabre: se o computador desligar, só se perde o que veio depois daqui.
+        await writer.close();
+        writer = await handle.createWritable({ keepExistingData: true });
+        await writer.seek(size);
+        committed = Date.now();
+      }),
+    finish: () => step(() => writer.close()),
+  };
+}
+
+function memorySink(type: string, name: string): Sink {
+  const parts: Blob[] = [];
+  return {
+    add: (blob) => void parts.push(blob),
+    finish: async () => download(new Blob(parts, { type }), name),
+  };
+}
+
+export interface Recording {
+  since: number;
+  stop(): Promise<void>;
+}
+
+export const canRecord = () => typeof MediaRecorder === "function" && typeof AudioContext === "function";
+
+/**
+ * Pergunta onde salvar e começa. `announce` avisa a turma antes do primeiro quadro: se o
+ * aviso não sair, não grava. Devolve null se o professor desistiu de escolher o arquivo.
+ */
+export async function startRecording(room: Room, announce: () => Promise<void>, onError: () => void): Promise<Recording | null> {
+  const mime = FORMATS.find((f) => MediaRecorder.isTypeSupported(f));
+  if (!mime) throw new Error("Este navegador não grava vídeo.");
+  const type = mime.split(";")[0]!;
+  const ext = type === "video/mp4" ? ".mp4" : ".webm";
+  const name = `aula-${stamp()}${ext}`;
+  const pick = (window as unknown as { showSaveFilePicker?: SavePicker }).showSaveFilePicker;
+  let sink: Sink;
+  if (pick) {
+    let handle: FileHandle;
+    try {
+      handle = await pick.call(window, { suggestedName: name, types: [{ description: "Vídeo da aula", accept: { [type]: [ext] } }] });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return null;
+      throw err;
+    }
+    sink = await diskSink(handle, onError);
+  } else {
+    sink = memorySink(type, name);
+  }
+  await announce();
+
+  const canvas = document.createElement("canvas");
+  canvas.width = 1920;
+  canvas.height = 1080;
+  const ctx = canvas.getContext("2d", { alpha: false })!;
+  const watcher = new Watcher();
+  const audio = new AudioContext();
+  await audio.resume();
+  const mix = audio.createMediaStreamDestination();
+  const voices = new Map<MediaStreamTrack, MediaStreamAudioSourceNode>();
+
+  // Entra e sai gente, liga e desliga tela: a gravação acompanha.
+  const sync = () => {
+    const people = everyone(room);
+    const small = recordTiles(people.length).size;
+    const big = people.some((p) => isProfessor(p) && videoTrack(p, Track.Source.ScreenShare));
+    watcher.keep(
+      people.flatMap((p, i) => {
+        const camera = videoTrack(p, Track.Source.Camera);
+        const screen = isProfessor(p) ? videoTrack(p, Track.Source.ScreenShare) : null;
+        const onStage = !big && i === 0;
+        return [
+          ...(camera ? [{ track: camera, width: onStage ? 1280 : small.width, height: onStage ? 720 : small.height }] : []),
+          ...(screen ? [{ track: screen, width: 1920, height: 1080 }] : []),
+        ];
+      }),
+    );
+    const heard = new Set<MediaStreamTrack>();
+    for (const p of people) {
+      for (const pub of p.trackPublications.values()) {
+        if (pub.kind === Track.Kind.Audio && pub.track && audible(pub.source, p)) heard.add(pub.track.mediaStreamTrack);
+      }
+    }
+    for (const [media, node] of voices) {
+      if (heard.has(media)) continue;
+      node.disconnect();
+      voices.delete(media);
+    }
+    for (const media of heard) {
+      if (voices.has(media)) continue;
+      const node = audio.createMediaStreamSource(new MediaStream([media]));
+      node.connect(mix);
+      voices.set(media, node);
+    }
+  };
+
+  const paint = () => {
+    const people = everyone(room);
+    ctx.fillStyle = "#0b0f14";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    const presenter = people.find((p) => isProfessor(p) && videoTrack(p, Track.Source.ScreenShare));
+    const star = presenter ?? people.find(isProfessor);
+    const { stage, slots } = recordTiles(people.length);
+    if (star) {
+      const pic = watcher.get(videoTrack(star, presenter ? Track.Source.ScreenShare : Track.Source.Camera));
+      if (pic) draw(ctx, pic, 0, 0, stage.width, stage.height, Boolean(presenter));
+    }
+    const rest = presenter ? people : people.filter((p) => p !== star);
+    rest.forEach((p, i) => {
+      const s = slots[i];
+      if (!s) return;
+      ctx.fillStyle = "#1b2430";
+      ctx.fillRect(s.x + 2, s.y + 2, s.width - 4, s.height - 4);
+      const pic = watcher.get(videoTrack(p, Track.Source.Camera));
+      if (pic) draw(ctx, pic, s.x + 2, s.y + 2, s.width - 4, s.height - 4);
+      label(ctx, p.name || "Sem nome", s.x + 2, s.y + 2, s.width - 4, s.height - 4, s.width > 200 ? 18 : 12);
+      if (p.isSpeaking) {
+        ctx.strokeStyle = "#34d399";
+        ctx.lineWidth = 4;
+        ctx.strokeRect(s.x + 2, s.y + 2, s.width - 4, s.height - 4);
+      }
+    });
+  };
+
+  // Relógio num Worker: o da página quase para quando o professor vai para outra janela.
+  const clockUrl = URL.createObjectURL(new Blob([`setInterval(() => postMessage(0), ${1000 / FPS})`], { type: "text/javascript" }));
+  const clock = new Worker(clockUrl);
+  let ticks = 0;
+  sync();
+  clock.onmessage = () => {
+    if (ticks++ % FPS === 0) sync();
+    paint();
+  };
+
+  const output = new MediaStream([...canvas.captureStream(FPS).getVideoTracks(), ...mix.stream.getAudioTracks()]);
+  // O MP4 só solta pedaços a cada quadro-chave: sem o intervalo, tudo ficaria na memória até o fim.
+  const options: MediaRecorderOptions & { videoKeyFrameIntervalDuration: number } = {
+    mimeType: mime,
+    videoBitsPerSecond: VIDEO_BITRATE,
+    audioBitsPerSecond: 128_000,
+    videoKeyFrameIntervalDuration: 2000,
+  };
+  const recorder = new MediaRecorder(output, options);
+  recorder.ondataavailable = (e) => e.data.size > 0 && sink.add(e.data);
+  const ended = new Promise<void>((resolve) => {
+    recorder.onstop = () => resolve();
+  });
+  recorder.onerror = onError;
+  recorder.start(2000);
+
+  let stopping: Promise<void> | null = null;
+  return {
+    since: Date.now(),
+    stop: () =>
+      (stopping ??= (async () => {
+        if (recorder.state !== "inactive") recorder.stop();
+        await ended;
+        clock.terminate();
+        URL.revokeObjectURL(clockUrl);
+        watcher.close();
+        for (const t of output.getTracks()) t.stop();
+        void audio.close();
+        await sink.finish();
+      })()),
+  };
+}
+
+// ---------------------------------------------------------------- foto da turma
+
+export const PHOTO_TOPIC = "foto";
+export const PHOTO_COUNTDOWN_MS = 3000;
+const PHOTO_WAIT_MS = 8000;
+const PHOTO_MAX_BYTES = 2_000_000;
+
+/** Fotografa a própria câmera em 720p, sem passar pela compressão do vídeo da aula. */
+export async function selfPortrait(camera: MediaStreamTrack, at: number): Promise<Blob | null> {
+  const copy = camera.clone();
+  const video = document.createElement("video");
+  try {
+    await copy.applyConstraints({ width: { ideal: 1280 }, height: { ideal: 720 } }).catch(() => undefined);
+    video.muted = true;
+    video.playsInline = true;
+    video.srcObject = new MediaStream([copy]);
+    await video.play();
+    await new Promise((r) => setTimeout(r, Math.max(0, at - Date.now())));
+    if (!video.videoWidth) return null;
+    const canvas = document.createElement("canvas");
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    canvas.getContext("2d")!.drawImage(video, 0, 0);
+    return await new Promise((r) => canvas.toBlob(r, "image/jpeg", 0.92));
+  } finally {
+    video.srcObject = null;
+    copy.stop();
+  }
+}
+
+export async function sendPortrait(room: Room, photo: Blob, to: string): Promise<void> {
+  await room.localParticipant.sendFile(new File([photo], "foto.jpg", { type: "image/jpeg" }), {
+    topic: PHOTO_TOPIC,
+    destinationIdentities: [to],
+  });
+}
+
+export interface PhotoDesk {
+  take(camera: MediaStreamTrack | undefined): Promise<{ people: number; sharp: number }>;
+}
+
+/** Lado do professor: pede, recebe uma foto de cada aluno e monta a imagem da turma. */
+export function photoDesk(room: Room): PhotoDesk {
+  let inbox: Map<string, ImageBitmap> | null = null;
+  room.registerByteStreamHandler(PHOTO_TOPIC, (reader, from) => {
+    void (async () => {
+      const box = inbox;
+      if (!box || box.has(from.identity) || (reader.info.size ?? Infinity) > PHOTO_MAX_BYTES) return;
+      const parts: Uint8Array[] = [];
+      let size = 0;
+      for await (const part of reader) {
+        size += part.byteLength;
+        if (size > PHOTO_MAX_BYTES) return;
+        parts.push(part);
+      }
+      const pic = await createImageBitmap(new Blob(parts as BlobPart[], { type: "image/jpeg" }));
+      if (!box.has(from.identity)) box.set(from.identity, pic);
+    })().catch(() => undefined);
+  });
+
+  return {
+    async take(camera) {
+      if (inbox) throw new Error("Já há uma foto em andamento.");
+      const box = (inbox = new Map());
+      const watcher = new Watcher();
+      try {
+        const people = everyone(room).filter((p) => videoTrack(p, Track.Source.Camera));
+        // Quem não conseguir mandar a foto entra com a imagem da aula, na melhor definição.
+        watcher.keep(people.map((p) => ({ track: videoTrack(p, Track.Source.Camera)!, width: 1280, height: 720 })));
+        const at = Date.now() + PHOTO_COUNTDOWN_MS;
+        await room.localParticipant.publishData(new TextEncoder().encode("{}"), { reliable: true, topic: PHOTO_TOPIC });
+        const mine = camera ? await selfPortrait(camera, at) : null;
+        if (mine) box.set(room.localParticipant.identity, await createImageBitmap(mine));
+        await new Promise((r) => setTimeout(r, Math.max(0, at - Date.now())));
+        const missing = () => people.some((p) => !box.has(p.identity) && (p === room.localParticipant ? false : room.remoteParticipants.has(p.identity)));
+        const limit = at + PHOTO_WAIT_MS;
+        while (missing() && Date.now() < limit) await new Promise((r) => setTimeout(r, 200));
+
+        const pics = people.flatMap((p) => {
+          const pic: Picture | null = box.get(p.identity) ?? watcher.get(videoTrack(p, Track.Source.Camera));
+          return pic ? [pic] : [];
+        });
+        if (pics.length === 0) throw new Error("Nenhuma câmera aberta.");
+        const cols = Math.ceil(Math.sqrt(pics.length));
+        const rows = Math.ceil(pics.length / cols);
+        const width = Math.min(1280, Math.floor(5120 / cols / 16) * 16);
+        const height = (width * 9) / 16;
+        const canvas = document.createElement("canvas");
+        canvas.width = cols * width;
+        canvas.height = rows * height;
+        const ctx = canvas.getContext("2d", { alpha: false })!;
+        ctx.imageSmoothingQuality = "high";
+        ctx.fillStyle = "#0b0f14";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        pics.forEach((pic, i) => {
+          const row = Math.floor(i / cols);
+          const inRow = row === rows - 1 ? pics.length - row * cols : cols;
+          // A última fileira, se faltar gente, fica centralizada.
+          const x = ((cols - inRow) * width) / 2 + (i % cols) * width;
+          draw(ctx, pic, x + 4, row * height + 4, width - 8, height - 8);
+        });
+        const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/jpeg", 0.93));
+        if (!blob) throw new Error("A imagem não pôde ser criada.");
+        download(blob, `foto-da-turma-${stamp()}.jpg`);
+        return { people: pics.length, sharp: pics.filter((p) => frameLines(...sizeOf(p)) >= 720).length };
+      } finally {
+        inbox = null;
+        watcher.close();
+        for (const pic of box.values()) pic.close();
+      }
+    },
+  };
+}

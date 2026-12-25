@@ -1,7 +1,7 @@
 import { db } from "@/lib/server/db";
 import { verifyPassword } from "@/lib/server/auth";
 import { badRequest, json, notFound, prepare, readBody, unauthorized } from "@/lib/server/http";
-import { studentIdentity, studentRule, turmaServer, turmaState, turmaToken } from "@/lib/server/turma";
+import { admitStudent, studentIdentity, studentRule, turmaServer, turmaState, turmaToken } from "@/lib/server/turma";
 import { ROOM_MAX_LIFE_MS } from "@/lib/shared/constants";
 import { TURMA_NAME_MAX } from "@/lib/shared/turma";
 
@@ -51,6 +51,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     const rule = await studentRule(id, identity);
     if (!rule) return notFound();
     if (rule.removed) return json({ error: "O professor tirou você desta aula." }, 403);
+    if (!(await admitStudent(id, identity))) {
+      return json({ error: "O professor trancou a entrada desta aula. Peça a ele para abrir." }, 403);
+    }
     student = { identity, micLocked: rule.micLocked };
   }
 
@@ -64,5 +67,6 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     token: await turmaToken(id, role, name, student),
     role,
     micsLocked: turma.micsLocked,
+    entryLocked: turma.entryLocked,
   });
 }

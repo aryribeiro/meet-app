@@ -200,7 +200,7 @@ try {
     for (const p of me.trackPublications.values()) if (p.trackName === "disfarce" && p.track) await me.unpublishTrack(p.track);
   });
   await a2.getByRole("button", { name: "Levantar a mão" }).click();
-  await prof.locator('[data-turma-tile]', { hasText: "✋" }).waitFor({ timeout: 8000 });
+  await prof.locator('section[aria-label="Turma"] [data-turma-tile]', { hasText: "✋" }).waitFor({ timeout: 8000 });
   const first = await prof.locator('section[aria-label="Turma"] [data-turma-tile]').first().innerText();
   check("mão levantada aparece primeiro para a professora", first.includes("Aluno 2"), first);
   await prof.getByRole("button", { name: "Deixar Aluno 2 falar" }).click({ force: true });
