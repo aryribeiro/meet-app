@@ -1,6 +1,6 @@
 {
   "name": "meet-app",
-  "version": "1.17.0",
+  "version": "1.18.0",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -11,6 +11,7 @@
     "test:ladder": "node --import ./tests/_ts-hooks.mjs tests/ladder.test.mjs",
     "test:chat": "node --import ./tests/_ts-hooks.mjs tests/chat.test.mjs",
     "test:video": "node --import ./tests/_ts-hooks.mjs tests/video.test.mjs",
+    "test:turma": "node --import ./tests/_ts-hooks.mjs tests/turma.test.mjs",
     "test:handshake": "node scripts/handshake-sim.mjs",
     "test:e2e": "node scripts/e2e-call.mjs",
     "smoke:prod": "node tests/smoke-prod.mjs",

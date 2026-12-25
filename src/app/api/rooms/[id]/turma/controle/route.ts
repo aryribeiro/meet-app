@@ -16,7 +16,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 
   const acao = body["acao"];
   const alvo = typeof body["alvo"] === "string" ? body["alvo"] : null;
-  if (body["alvo"] !== undefined && (!alvo || !/^aluno-[0-9a-f]{24}$/.test(alvo))) return badRequest("Aluno inválido.");
+  if (body["alvo"] !== undefined && (!alvo || !/^aluno-[0-9a-f]{24}$/.test(alvo))) return badRequest("Convidado inválido.");
   try {
     if (acao === "travar" || acao === "liberar") {
       const locked = acao === "travar";
@@ -29,7 +29,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       return badRequest("Ação inválida.");
     }
   } catch {
-    return json({ error: "O servidor da turma não respondeu. Tente de novo." }, 502);
+    return json({ error: "O servidor da reunião não respondeu. Tente de novo." }, 502);
   }
   return json({ ok: true });
 }

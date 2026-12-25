@@ -24,8 +24,8 @@ async function enter(name, hash, prepare) {
   await prepare?.(page);
   page.on("dialog", (d) => void d.accept());
   await page.goto(`${BASE}/sala/${roomId}${hash}`);
-  await page.getByPlaceholder("Como a turma vai te ver").fill(name);
-  await page.locator("button:enabled", { hasText: "Entrar na aula" }).click({ timeout: 20000 });
+  await page.getByPlaceholder("Como os outros vão te ver").fill(name);
+  await page.locator("button:enabled", { hasText: "Entrar na reunião" }).click({ timeout: 20000 });
   await page.locator('main[data-turma-state="connected"]').waitFor({ timeout: 30000 });
   // No teste local o servidor de mídia avisa o site publicado, não este PC: o roteiro avisa por ele.
   if (process.env.LIVEKIT_SECRET && BASE.includes("localhost")) {
@@ -42,8 +42,8 @@ async function enter(name, hash, prepare) {
 async function reload(page, name) {
   await page.goto("about:blank");
   await page.goto(`${BASE}/sala/${roomId}#s=${key}`);
-  await page.getByPlaceholder("Como a turma vai te ver").fill(name);
-  await page.locator("button:enabled", { hasText: "Entrar na aula" }).click({ timeout: 20000 });
+  await page.getByPlaceholder("Como os outros vão te ver").fill(name);
+  await page.locator("button:enabled", { hasText: "Entrar na reunião" }).click({ timeout: 20000 });
 }
 
 /** O aviso de entrada que o servidor de mídia manda, assinado como ele assina. */
@@ -160,10 +160,10 @@ try {
   const atSpy = await received(spy);
   console.log("  no intruso:", JSON.stringify(atSpy));
   check("com a chave errada chegam dados, mas nenhum quadro abre", (atSpy["Professora/camera"]?.kbps ?? 0) > 20 && Object.values(atSpy).every((v) => v.fps <= 0 && !v.sound), JSON.stringify(atSpy));
-  await prof.getByRole("button", { name: "Tirar Intruso da aula" }).click({ force: true });
-  check("professora tira da aula", await spy.getByText("O professor tirou você desta aula").waitFor({ timeout: 10000 }).then(() => true, () => false));
+  await prof.getByRole("button", { name: "Tirar Intruso da reunião" }).click({ force: true });
+  check("professora tira da aula", await spy.getByText("O admin tirou você desta reunião").waitFor({ timeout: 10000 }).then(() => true, () => false));
   await reload(spy, "Outro nome");
-  check("quem foi tirado não volta recarregando a página", await spy.getByText("O professor tirou você desta aula").waitFor({ timeout: 10000 }).then(() => true, () => false));
+  check("quem foi tirado não volta recarregando a página", await spy.getByText("O admin tirou você desta reunião").waitFor({ timeout: 10000 }).then(() => true, () => false));
 
   console.log("— Microfones —");
   await a1.getByRole("button", { name: "Abrir meu microfone" }).click();
@@ -171,7 +171,7 @@ try {
   await prof.getByRole("button", { name: "Mutar todos" }).click();
   check("mutar todos corta quem falava", await until(async () => !(await micOf(prof, "Aluno 1"))));
   await a1.locator("[data-turma-locked]").waitFor({ timeout: 10000 });
-  check("o botão do aluno fica travado", await until(() => a1.getByRole("button", { name: "O professor desligou os microfones" }).isDisabled()));
+  check("o botão do aluno fica travado", await until(() => a1.getByRole("button", { name: "O admin desligou os microfones" }).isDisabled()));
   const forcedMic = await force(a1, "microphone");
   await prof.waitForTimeout(1500);
   check(`aluno força o microfone por fora da tela: ${forcedMic}`, !(await micOf(prof, "Aluno 1")) && forcedMic !== "entrou");
@@ -200,15 +200,15 @@ try {
     for (const p of me.trackPublications.values()) if (p.trackName === "disfarce" && p.track) await me.unpublishTrack(p.track);
   });
   await a2.getByRole("button", { name: "Levantar a mão" }).click();
-  await prof.locator('section[aria-label="Turma"] [data-turma-tile]', { hasText: "✋" }).waitFor({ timeout: 8000 });
-  const first = await prof.locator('section[aria-label="Turma"] [data-turma-tile]').first().innerText();
+  await prof.locator('section[aria-label="Convidados"] [data-turma-tile]', { hasText: "✋" }).waitFor({ timeout: 8000 });
+  const first = await prof.locator('section[aria-label="Convidados"] [data-turma-tile]').first().innerText();
   check("mão levantada aparece primeiro para a professora", first.includes("Aluno 2"), first);
   await prof.getByRole("button", { name: "Deixar Aluno 2 falar" }).click({ force: true });
   await a2.locator('button[aria-label="Abrir meu microfone"]:enabled').click({ timeout: 10000 });
   check("só o aluno liberado fala", (await until(() => micOf(prof, "Aluno 2"))) && !(await micOf(prof, "Aluno 1")));
   const late = await enter("Atrasado", `#s=${key}`);
-  check("quem chega depois também entra travado", await late.getByRole("button", { name: "O professor desligou os microfones" }).isDisabled());
-  await late.getByRole("button", { name: "Sair da aula" }).click();
+  check("quem chega depois também entra travado", await late.getByRole("button", { name: "O admin desligou os microfones" }).isDisabled());
+  await late.getByRole("button", { name: "Sair da reunião" }).click();
   await prof.getByRole("button", { name: "Liberar microfones" }).click();
   await a1.locator('button[aria-label="Abrir meu microfone"]:enabled').click({ timeout: 10000 });
   check("liberou: o aluno volta a falar", await until(async () => (await received(prof))["Aluno 1/microphone"]?.sound));
@@ -217,7 +217,7 @@ try {
   await until(async () => !(await micOf(prof, "Aluno 2")));
   await reload(a2, "Aluno 2");
   await a2.locator('main[data-turma-state="connected"]').waitFor({ timeout: 30000 });
-  check("quem teve o microfone cortado continua sem ele ao recarregar", await a2.getByRole("button", { name: "O professor desligou os microfones" }).isDisabled());
+  check("quem teve o microfone cortado continua sem ele ao recarregar", await a2.getByRole("button", { name: "O admin desligou os microfones" }).isDisabled());
   check("recarregar não duplica o aluno", await prof.locator(`[data-turma-count="${ALUNOS + 1}"]`).waitFor({ timeout: 15000 }).then(() => true, () => false));
   // Pega a entrada com o microfone livre, espera o professor travar e só então entra com ela.
   let release;
@@ -238,7 +238,7 @@ try {
   release();
   const stale = await oldPass;
   check("entrada emitida antes da trava perde o microfone", await until(() => stale.evaluate(() => !window.__turmaQA.room().localParticipant.permissions.canPublishSources.includes(2)), 10000));
-  await stale.getByRole("button", { name: "Sair da aula" }).click();
+  await stale.getByRole("button", { name: "Sair da reunião" }).click();
   await prof.getByRole("button", { name: "Liberar microfones" }).click();
 
   console.log("— Tela, mensagens e fim —");
@@ -270,15 +270,15 @@ try {
   }, 15000);
   check(`tela firma em 1080p em ${Math.round((Date.now() - t1) / 1000)} s (${screen?.fps} fps, ${screen?.kbps} kbps)`, steady, JSON.stringify(screen));
   await a1.getByRole("button", { name: "Mostrar mensagens" }).click();
-  await a1.getByLabel("Mensagem para a turma").fill("Boa tarde, turma!");
+  await a1.getByLabel("Mensagem para todos").fill("Boa tarde, turma!");
   await a1.getByRole("button", { name: "Enviar" }).click();
   await a2.getByRole("button", { name: "Mostrar mensagens" }).click();
   check("mensagem chega com o nome de quem escreveu", await a2.locator("[data-turma-msg]", { hasText: "Aluno 1: Boa tarde, turma!" }).waitFor({ timeout: 8000 }).then(() => true, () => false));
   await prof.getByRole("button", { name: "Mostrar mensagens" }).click();
-  await prof.getByLabel("Mensagem para a turma").fill("Bem-vindos!");
+  await prof.getByLabel("Mensagem para todos").fill("Bem-vindos!");
   await prof.getByRole("button", { name: "Enviar" }).click();
   await a1.locator("[data-turma-msg]", { hasText: "Bem-vindos!" }).waitFor({ timeout: 8000 });
-  check("só a mensagem da professora tem o selo", (await a1.locator("[data-turma-msg] [data-professor-badge]").count()) === 1 && (await a2.locator("[data-turma-msg] [data-professor-badge]").count()) === 1);
+  check("só a mensagem da professora tem o selo", (await a1.locator("[data-turma-msg] [data-admin-tag]").count()) === 1 && (await a2.locator("[data-turma-msg] [data-admin-tag]").count()) === 1);
   if (process.env.FOTO) {
     await prof.screenshot({ path: `${process.env.FOTO}-professor.png`, fullPage: true });
     await a1.screenshot({ path: `${process.env.FOTO}-aluno.png`, fullPage: true });
@@ -286,9 +286,9 @@ try {
     await a2.waitForTimeout(1500);
     await a2.screenshot({ path: `${process.env.FOTO}-celular.png`, fullPage: true });
   }
-  await prof.getByRole("button", { name: "Encerrar a aula" }).click();
-  const ended = await Promise.all(students.map((s) => s.getByText("Aula encerrada").waitFor({ timeout: 10000 }).then(() => true, () => false)));
-  check("encerrar tira todo mundo", ended.every(Boolean));
+  await prof.getByRole("button", { name: "Encerrar a reunião" }).click();
+  const ended = await Promise.all(students.map((s) => s.getByText("Reunião encerrada").waitFor({ timeout: 10000 }).then(() => true, () => false)));
+  check("encerrar tira todo mundo", ended.every(Boolean), JSON.stringify(await Promise.all(students.map((s) => s.locator("body").innerText({ timeout: 3000 }).then((t) => t.slice(0, 160))))));
   check("o link deixa de funcionar", (await api(`/api/rooms/${roomId}`)).status === 404);
 } catch (err) {
   check("roteiro completo", false, String(err));

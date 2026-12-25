@@ -218,7 +218,7 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
       if (turma) {
         const key = turmaKeyFrom(window.location.hash);
         if (!key) {
-          showError("O link está incompleto. Copie de novo o link inteiro que o professor enviou.");
+          showError("O link está incompleto. Copie de novo o link inteiro que o admin enviou.");
           return;
         }
         const res = await fetch(`/api/rooms/${id}/turma`, {

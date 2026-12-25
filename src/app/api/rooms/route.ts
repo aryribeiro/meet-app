@@ -36,7 +36,7 @@ export async function POST(req: Request): Promise<Response> {
   }
 
   const turma = body["turma"] === true;
-  if (turma && !turmaServer()) return json({ error: "O servidor de turmas não está configurado." }, 503);
+  if (turma && !turmaServer()) return json({ error: "O servidor de reuniões não está configurado." }, 503);
 
   let passwordHash: string | null = null;
   let passwordSalt: string | null = null;

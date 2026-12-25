@@ -84,16 +84,19 @@ export function ensureSchema(): Promise<void> {
           person TEXT NOT NULL,
           mic INTEGER,
           removed INTEGER NOT NULL DEFAULT 0,
+          joined INTEGER NOT NULL DEFAULT 0,
           PRIMARY KEY (room_id, person)
         )`,
         `CREATE TABLE IF NOT EXISTS login_attempts (ip_hash TEXT NOT NULL, at INTEGER NOT NULL)`,
       ],
       "write",
     );
-    // Coluna que veio depois da tabela: na segunda vez ela já existe.
-    await c.execute("ALTER TABLE classes ADD COLUMN entry_locked INTEGER NOT NULL DEFAULT 0").catch((err: unknown) => {
-      if (!/duplicate column/i.test(String(err))) throw err;
-    });
+    // Colunas que vieram depois das tabelas: na segunda vez elas já existem.
+    for (const column of ["classes ADD COLUMN entry_locked", "class_people ADD COLUMN joined"]) {
+      await c.execute(`ALTER TABLE ${column} INTEGER NOT NULL DEFAULT 0`).catch((err: unknown) => {
+        if (!/duplicate column/i.test(String(err))) throw err;
+      });
+    }
 
     // Semeia o operador se ainda não existir (primeira execução do app).
     const existing = await c.execute("SELECT id FROM operator WHERE id = 1");

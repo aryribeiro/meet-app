@@ -7,7 +7,7 @@ export const metadata: Metadata = {
   // aparece ao lado dele na aba e parece ícone duplicado.
   title: "Meet App! — chamadas de vídeo privadas",
   description:
-    "Chamadas de vídeo e voz entre duas pessoas, com privacidade de verdade: a conversa vai direto de um aparelho ao outro, sem passar por servidores.",
+    "Eventos, reuniões, aulas e conversas a dois por vídeo, com privacidade de verdade: só quem tem o link consegue abrir a conversa.",
   robots: { index: true, follow: true },
 };
 

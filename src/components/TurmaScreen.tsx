@@ -1,17 +1,22 @@
 "use client";
 
-// Tela da aula: quem ensina (ou a tela apresentada) em destaque, a turma em miniaturas.
+// Tela da reunião: o admin (ou a tela que ele apresenta) em destaque, os convidados em miniaturas.
 // Miniatura nunca é ampliada além do que chega: é a ampliação que quadricula.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Track } from "livekit-client";
 import type { PreCallResult } from "@/components/PreCall";
 import type { TurmaSession } from "@/app/sala/[id]/page";
 import { MicIcon } from "@/components/MicIcon";
+import { useFullScreen } from "@/lib/client/fullScreen";
 import { useMirrorPreference } from "@/lib/client/mirror";
 import { useTurma, type TurmaMessage, type TurmaPerson } from "@/lib/client/useTurma";
 import { canRecord } from "@/lib/client/turmaMedia";
 import { CHAT_MAX_CHARS } from "@/lib/shared/constants";
-import { frameLines } from "@/lib/shared/video";
+import { frameLines, isPortrait } from "@/lib/shared/video";
+
+/** Largura do palco: o que couber na altura. Celular deitado: a altura inteira. */
+const STAGE =
+  "w-full max-w-[calc((100vh-19rem)*16/9)] max-sm:max-w-none deitado:max-w-[calc((100dvh-0.5rem)*16/9)]";
 
 function Video({
   track,
@@ -26,6 +31,8 @@ function Video({
   onLines?: (lines: number) => void;
 }) {
   const ref = useRef<HTMLVideoElement | null>(null);
+  // Celular em pé aparece inteiro; preencher o quadro cortaria e ampliaria o rosto.
+  const [upright, setUpright] = useState(false);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -35,19 +42,23 @@ function Video({
   return (
     <video
       ref={ref}
-      onResize={(e) => onLines?.(frameLines(e.currentTarget.videoWidth, e.currentTarget.videoHeight))}
+      onResize={(e) => {
+        const { videoWidth: w, videoHeight: h } = e.currentTarget;
+        setUpright(isPortrait(w, h));
+        onLines?.(frameLines(w, h));
+      }}
       autoPlay
       playsInline
       muted
-      className={`${mirror ? "mirror " : ""}h-full w-full ${contain ? "object-contain" : "object-cover"}`}
+      className={`${mirror ? "mirror " : ""}h-full w-full ${contain || upright ? "object-contain" : "object-cover"}`}
     />
   );
 }
 
-/** Vem da identidade dada pelo servidor: um aluno com o nome "Professora" não ganha o selo. */
-const ProfessorBadge = () => (
-  <span data-professor-badge className="mr-1 rounded bg-[color:var(--color-brand)] px-1 text-[0.7rem] font-semibold text-white">
-    Professor
+/** Vem da identidade dada pelo servidor, não do nome que a pessoa digitou. */
+const AdminTag = () => (
+  <span data-admin-tag className="font-semibold text-[color:var(--color-brand)]">
+    Admin:{" "}
   </span>
 );
 
@@ -55,12 +66,15 @@ function PersonTile({
   p,
   mirror,
   big = false,
+  fill = false,
   actions,
   onLines,
 }: {
   p: TurmaPerson;
   mirror: boolean;
   big?: boolean;
+  /** Ocupa o espaço todo, com a imagem inteira (tela cheia). */
+  fill?: boolean;
   actions?: ReactNode;
   onLines?: (lines: number) => void;
 }) {
@@ -68,12 +82,12 @@ function PersonTile({
     <div
       data-turma-tile={p.id}
       data-professor={p.professor ? "1" : undefined}
-      className={`group relative isolate aspect-video w-full overflow-hidden rounded-lg bg-[color:var(--color-panel-2)] ring-2 ${
+      className={`group relative isolate w-full overflow-hidden ring-2 ${fill ? "h-full bg-black" : "aspect-video rounded-lg bg-[color:var(--color-panel-2)]"} ${
         p.handAt ? "ring-[color:var(--color-warn)]" : p.speaking ? "ring-[color:var(--color-ok)]" : "ring-transparent"
       }`}
     >
       {p.camera ? (
-        <Video track={p.camera} mirror={p.me && mirror} onLines={onLines} />
+        <Video track={p.camera} contain={fill} mirror={p.me && mirror} onLines={onLines} />
       ) : (
         <div className="flex h-full items-center justify-center text-2xl font-bold text-[color:var(--color-ink-dim)]">
           {p.name.slice(0, 1).toUpperCase()}
@@ -83,9 +97,8 @@ function PersonTile({
         className={`absolute inset-x-0 bottom-0 flex items-center gap-1 bg-black/60 px-2 ${big ? "py-1 text-sm" : "py-0.5 text-xs"}`}
       >
         <span className="min-w-0 truncate">
-          {p.professor && <ProfessorBadge />}
+          {p.professor && <AdminTag />}
           {p.name}
-          {p.me ? " (você)" : ""}
         </span>
         <span className="ml-auto shrink-0" title={p.micOn ? "Microfone aberto" : "Microfone desligado"}>
           <MicIcon off={!p.micOn} />
@@ -123,7 +136,7 @@ function RoundButton({
       aria-label={title}
       disabled={disabled}
       onClick={onClick}
-      className={`flex h-12 w-12 items-center justify-center rounded-full text-xl transition disabled:opacity-40 ${
+      className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-xl transition disabled:opacity-40 deitado:h-11 deitado:w-11 ${
         danger
           ? "bg-[color:var(--color-danger)] text-white hover:brightness-110"
           : on
@@ -132,6 +145,39 @@ function RoundButton({
       }`}
     >
       {children}
+    </button>
+  );
+}
+
+/** Botão com texto; no celular deitado, só o desenho, para caber na coluna. */
+function TextButton({
+  icon,
+  label,
+  title,
+  alert = false,
+  disabled = false,
+  onClick,
+}: {
+  icon: ReactNode;
+  label: ReactNode;
+  title: string;
+  alert?: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      title={title}
+      aria-label={title}
+      disabled={disabled}
+      onClick={onClick}
+      className={`h-12 shrink-0 rounded-full px-4 text-sm disabled:opacity-50 deitado:h-11 deitado:w-11 deitado:px-0 deitado:text-xl ${
+        alert ? "bg-[color:var(--color-danger)]/80 text-white" : "bg-[color:var(--color-panel-2)] hover:bg-[color:var(--color-line)]"
+      }`}
+    >
+      <span className="deitado:hidden">{label}</span>
+      <span className="hidden deitado:inline">{icon}</span>
     </button>
   );
 }
@@ -149,7 +195,7 @@ function StageCorner({ lines, hands }: { lines: number; hands: number }) {
         {hands > 0 && (
           <span
             data-turma-hands={hands}
-            aria-label={hands === 1 ? "1 aluno com a mão levantada" : `${hands} alunos com a mão levantada`}
+            aria-label={hands === 1 ? "1 convidado com a mão levantada" : `${hands} convidados com a mão levantada`}
             className="block rounded-md bg-black/70 px-2 py-0.5 text-lg font-bold text-[color:var(--color-warn)]"
           >
             ✋ {hands}
@@ -177,7 +223,7 @@ function PhotoCountdown({ at }: { at: number }) {
   return (
     <div data-turma-photo role="status" className="pointer-events-none fixed inset-x-0 top-6 z-50 flex justify-center">
       <p className="rounded-2xl bg-black/80 px-6 py-3 text-2xl font-bold text-white">
-        📸 {left > 0 ? `Foto da turma em ${left}…` : "Pronto! Montando a foto…"}
+        📸 {left > 0 ? `Foto do grupo em ${left}…` : "Pronto! Montando a foto…"}
       </p>
     </div>
   );
@@ -193,12 +239,19 @@ function Chat({ messages, onSend }: { messages: TurmaMessage[]; onSend: (text: s
   const [draft, setDraft] = useState("");
   const list = useRef<HTMLUListElement | null>(null);
   const atEnd = useRef(true);
+  const box = useRef<HTMLElement | null>(null);
+  // No celular deitado o palco ocupa a altura toda: quem abre as mensagens é levado até elas.
+  // Com chaves: o Chrome novo devolve uma promessa aqui, e o React a tomaria por função de limpeza.
+  useEffect(() => {
+    void box.current?.scrollIntoView({ block: "nearest" });
+  }, []);
   useEffect(() => {
     if (list.current && atEnd.current) list.current.scrollTop = list.current.scrollHeight;
   }, [messages]);
   return (
     <section
-      aria-label="Mensagens da turma"
+      ref={box}
+      aria-label="Mensagens da reunião"
       className="flex h-64 w-full flex-col rounded-xl border border-[color:var(--color-line)] bg-[color:var(--color-panel)]"
     >
       <ul
@@ -210,11 +263,11 @@ function Chat({ messages, onSend }: { messages: TurmaMessage[]; onSend: (text: s
         className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-4 py-3 text-sm"
       >
         {messages.length === 0 && (
-          <li className="m-auto text-[color:var(--color-ink-dim)]">Todos da aula leem as mensagens. Nada fica guardado.</li>
+          <li className="m-auto text-[color:var(--color-ink-dim)]">Todos da reunião leem as mensagens. Nada fica guardado.</li>
         )}
         {messages.map((m) => (
           <li key={m.id} data-turma-msg className="break-words">
-            {m.professor && <ProfessorBadge />}
+            {m.professor && <AdminTag />}
             <strong className={m.mine ? "text-[color:var(--color-brand)]" : ""}>{m.from}:</strong>{" "}
             <span className="whitespace-pre-wrap">{m.text}</span>
           </li>
@@ -231,8 +284,8 @@ function Chat({ messages, onSend }: { messages: TurmaMessage[]; onSend: (text: s
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           maxLength={CHAT_MAX_CHARS}
-          aria-label="Mensagem para a turma"
-          placeholder="Escreva para a turma"
+          aria-label="Mensagem para todos"
+          placeholder="Escreva para todos"
           className="min-w-0 flex-1 rounded-lg border border-[color:var(--color-line)] bg-[color:var(--color-panel-2)] px-3 py-2 text-sm outline-none focus:border-[color:var(--color-brand)]"
         />
         <button
@@ -273,6 +326,7 @@ export function TurmaScreen({
   const [lines, setLines] = useState(0);
   const recordingNow = people.some((p) => p.recording);
   const [copied, setCopied] = useState(false);
+  const { full, controls, open: openFull, close: closeFull, wake } = useFullScreen();
 
   const me = people.find((p) => p.me);
   const professors = people.filter((p) => p.professor);
@@ -314,8 +368,8 @@ export function TurmaScreen({
 
   async function leave() {
     if (professor) {
-      if (!window.confirm("Encerrar a aula para todos?")) return;
-      // Fecha o arquivo antes de a aula acabar.
+      if (!window.confirm("Encerrar a reunião para todos?")) return;
+      // Fecha o arquivo antes de a reunião acabar.
       await turma.stopRecording().catch(() => undefined);
       const res = await fetch(`/api/rooms/${roomId}/end`, {
         method: "POST",
@@ -329,8 +383,8 @@ export function TurmaScreen({
     }
     for (const t of profile.stream.getTracks()) t.stop();
     onEnd(
-      professor ? "Aula encerrada" : "Você saiu da aula",
-      professor ? "Os links desta aula deixaram de funcionar." : "Para voltar, abra o link de novo.",
+      professor ? "Reunião encerrada" : "Você saiu da reunião",
+      professor ? "Os links desta reunião deixaram de funcionar." : "Para voltar, abra o link de novo.",
     );
   }
 
@@ -352,9 +406,9 @@ export function TurmaScreen({
         <button
           type="button"
           disabled={busy}
-          title={`Tirar ${p.name} da aula`}
-          aria-label={`Tirar ${p.name} da aula`}
-          onClick={() => window.confirm(`Tirar ${p.name} da aula? Neste navegador, a pessoa não entra mais nesta aula.`) && void control("remover", p.id)}
+          title={`Tirar ${p.name} da reunião`}
+          aria-label={`Tirar ${p.name} da reunião`}
+          onClick={() => window.confirm(`Tirar ${p.name} da reunião? Neste navegador, a pessoa não entra mais nesta reunião.`) && void control("remover", p.id)}
           className="rounded bg-black/70 px-1.5 py-0.5 text-sm hover:bg-black"
         >
           ✕
@@ -362,16 +416,58 @@ export function TurmaScreen({
       </div>
     );
 
+  const micButton = (
+    <RoundButton
+      on={Boolean(me?.micOn)}
+      disabled={!canOpenMic || turma.state !== "connected"}
+      title={!canOpenMic ? "O admin desligou os microfones" : me?.micOn ? "Desligar meu microfone" : "Abrir meu microfone"}
+      onClick={() => void turma.toggleMic()}
+    >
+      <MicIcon off={!me?.micOn} />
+    </RoundButton>
+  );
+  const handButton = !professor && (
+    <RoundButton title={me?.handAt ? "Abaixar a mão" : "Levantar a mão"} onClick={() => void turma.toggleHand()}>
+      {me?.handAt ? "👇" : "✋"}
+    </RoundButton>
+  );
+  const recordButton = canPresent && canRecord() && (
+    <TextButton
+      icon={recordingSince === null ? <span className="text-[color:var(--color-danger)]">●</span> : "■"}
+      label={
+        recordingSince === null ? (
+          <>
+            <span className="text-[color:var(--color-danger)]">●</span> Gravar
+          </>
+        ) : (
+          "■ Parar gravação"
+        )
+      }
+      title={recordingSince === null ? "Gravar a reunião no meu computador" : "Parar de gravar"}
+      alert={recordingSince !== null}
+      disabled={turma.state !== "connected" || (recordingNow && recordingSince === null)}
+      onClick={() => void (recordingSince === null ? turma.record() : turma.stopRecording())}
+    />
+  );
+  const link = turma.state === "connecting" ? "Entrando…" : "Reconectando…";
+  const note = "rounded-lg bg-[color:var(--color-panel)] px-4 py-2 text-sm deitado:py-1 deitado:text-xs";
+
   return (
-    <main data-turma-state={turma.state} className="mx-auto flex min-h-dvh w-full max-w-[1600px] flex-col gap-3 p-3">
-      <header className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
-        <h1 className="text-xl font-bold">🎓 Aula</h1>
+    <main
+      data-turma-state={turma.state}
+      data-turma-full={full ? "1" : undefined}
+      onPointerMove={wake}
+      onPointerDown={wake}
+      className="mx-auto flex min-h-dvh w-full max-w-[1600px] flex-col gap-3 p-3 deitado:gap-1 deitado:p-1 deitado:pr-14"
+    >
+      <header className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm deitado:order-last">
+        <h1 className="text-xl font-bold">🎥 Meet App!</h1>
         <span data-turma-count={people.length} className="text-[color:var(--color-ink-dim)]">
-          {students.length} {students.length === 1 ? "aluno" : "alunos"}
+          {students.length} {students.length === 1 ? "convidado" : "convidados"}
           {entryLocked && " · 🔒 entrada trancada"}
         </span>
         {turma.state !== "connected" && (
-          <span className="text-[color:var(--color-warn)]">{turma.state === "connecting" ? "Entrando…" : "Reconectando…"}</span>
+          <span className="text-[color:var(--color-warn)]">{link}</span>
         )}
         <span className="ml-auto text-[color:var(--color-ok)]" title="Voz, imagem, tela e mensagens saem cifradas do seu aparelho">
           🔒 Protegida de ponta a ponta
@@ -387,86 +483,122 @@ export function TurmaScreen({
             }
             className="rounded-lg border border-[color:var(--color-line)] px-3 py-1 hover:bg-[color:var(--color-panel-2)]"
           >
-            {copied ? "Copiado!" : "Copiar link dos alunos"}
+            {copied ? "Copiado!" : "Copiar link dos convidados"}
           </button>
         )}
       </header>
 
       {turma.photoAt !== null && <PhotoCountdown at={turma.photoAt} />}
+      {/* Em tela cheia e no celular deitado os avisos ficam por cima do palco, sem encolhê-lo. */}
+      <div
+        className={
+          full
+            ? "pointer-events-none fixed left-2 top-2 z-50 flex max-w-[60vw] flex-col items-start gap-1 opacity-90"
+            : "contents deitado:pointer-events-none deitado:fixed deitado:left-2 deitado:top-2 deitado:z-20 deitado:flex deitado:max-w-[55vw] deitado:flex-col deitado:items-start deitado:gap-1 deitado:opacity-90"
+        }
+      >
+      {turma.state !== "connected" && (
+        <p className={`${note} text-[color:var(--color-warn)] ${full ? "" : "hidden deitado:block"}`}>{link}</p>
+      )}
       {recordingNow && (
-        <p role="status" data-turma-recording className="rounded-lg bg-[color:var(--color-panel)] px-4 py-2 text-sm">
+        <p role="status" data-turma-recording className={note}>
           <span className="text-[color:var(--color-danger)]">●</span>{" "}
           {recordingSince !== null ? (
             <>
               Gravando no seu computador <RecordingClock since={recordingSince} />
             </>
           ) : (
-            "Esta aula está sendo gravada pelo professor."
+            "Esta reunião está sendo gravada pelo admin. Sua imagem não entra; sua voz, sim."
           )}
         </p>
       )}
       {notice && (
-        <p role="status" className="rounded-lg bg-[color:var(--color-panel)] px-4 py-2 text-sm text-[color:var(--color-warn)]">
+        <p role="status" className={`${note} text-[color:var(--color-warn)]`}>
           {notice}
         </p>
       )}
       {!professor && micsLocked && (
-        <p role="status" data-turma-locked className="rounded-lg bg-[color:var(--color-panel)] px-4 py-2 text-sm">
+        <p role="status" data-turma-locked className={note}>
           {me?.micAllowed
-            ? "O professor liberou o seu microfone: pode falar."
-            : "O professor desligou os microfones. Levante a mão ✋ para falar."}
+            ? "O admin liberou o seu microfone: pode falar."
+            : "O admin desligou os microfones. Levante a mão ✋ para falar."}
         </p>
       )}
+      </div>
 
-      <section aria-label="Palco" className="flex justify-center gap-3 max-sm:flex-col">
+      <section
+        aria-label="Palco"
+        className={
+          full
+            ? "fixed inset-0 z-40 flex items-center justify-center bg-black portrait:flex-col"
+            : `flex justify-center gap-3 max-sm:flex-col deitado:gap-1 ${presenter ? "deitado:flex-col deitado:items-center" : "deitado:flex-row"}`
+        }
+      >
         {presenter?.screen ? (
           <>
             <div
               data-turma-screen
-              className="relative aspect-video w-full max-w-[calc((100vh-19rem)*16/9)] overflow-hidden rounded-xl bg-black ring-1 ring-[color:var(--color-brand)] max-sm:max-w-none"
+              className={`relative overflow-hidden bg-black ${full ? "h-full w-full" : `aspect-video rounded-xl ring-1 ring-[color:var(--color-brand)] ${STAGE}`}`}
             >
               <Video track={presenter.screen} contain onLines={setLines} />
               <StageCorner lines={lines} hands={hands} />
-              <span className="absolute bottom-2 left-2 rounded-lg bg-black/60 px-3 py-1 text-sm">🖥️ {presenter.name}</span>
+              <span className="absolute bottom-2 left-2 rounded-lg bg-black/80 px-3 py-1 text-sm">🖥️ <AdminTag />
+                {presenter.name}
+              </span>
             </div>
-            <div className="flex w-56 shrink-0 flex-col gap-3 max-sm:w-full max-sm:flex-row">
-              {professors.map((p) => (
-                <PersonTile key={p.id} p={p} mirror={mirror} />
-              ))}
-            </div>
+            {!full && (
+              <div className="flex w-56 shrink-0 flex-col gap-3 max-sm:w-full max-sm:flex-row max-sm:justify-center max-sm:*:max-w-[50%] deitado:w-full deitado:flex-row deitado:justify-center deitado:*:max-w-[320px]">
+                {professors.map((p) => (
+                  <PersonTile key={p.id} p={p} mirror={mirror} />
+                ))}
+              </div>
+            )}
           </>
         ) : professors.length > 0 ? (
           professors.map((p, i) => (
-            <div key={p.id} className="w-full max-w-[calc((100vh-19rem)*16/9)] max-sm:max-w-none">
+            <div key={p.id} className={full ? "h-full min-h-0 w-full min-w-0" : STAGE}>
               <PersonTile
                 p={p}
                 mirror={mirror}
                 big
+                fill={full}
                 {...(i === 0 ? { onLines: setLines, actions: <StageCorner lines={p.camera ? lines : 0} hands={hands} /> } : {})}
               />
             </div>
           ))
         ) : (
           <p className="rounded-xl border border-dashed border-[color:var(--color-line)] px-10 py-16 text-[color:var(--color-ink-dim)]">
-            {turma.state === "connecting" ? "Entrando na aula…" : "Aguardando o professor…"}
+            {turma.state === "connecting" ? "Entrando na reunião…" : "Aguardando o admin…"}
           </p>
         )}
       </section>
 
-      <nav aria-label="Controles" className="flex flex-wrap items-center justify-center gap-2">
-        <RoundButton
-          on={Boolean(me?.micOn)}
-          disabled={!canOpenMic || turma.state !== "connected"}
-          title={!canOpenMic ? "O professor desligou os microfones" : me?.micOn ? "Desligar meu microfone" : "Abrir meu microfone"}
-          onClick={() => void turma.toggleMic()}
+      {full && (
+        <div
+          data-turma-full-controls
+          className={`fixed bottom-10 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-full bg-black/60 px-3 py-2 ring-1 ring-white/20 transition ${
+            controls ? "" : "pointer-events-none opacity-0"
+          }`}
         >
-          <MicIcon off={!me?.micOn} />
-        </RoundButton>
-        {!professor && (
-          <RoundButton title={me?.handAt ? "Abaixar a mão" : "Levantar a mão"} onClick={() => void turma.toggleHand()}>
-            {me?.handAt ? "👇" : "✋"}
+          {micButton}
+          {handButton}
+          {recordButton}
+          <RoundButton title="Sair da tela cheia" onClick={closeFull}>
+            ✕
           </RoundButton>
-        )}
+        </div>
+      )}
+
+      <nav
+        aria-label="Controles"
+        hidden={full}
+        className="flex flex-wrap items-center justify-center gap-2 [&[hidden]]:hidden deitado:fixed deitado:inset-y-1 deitado:right-1 deitado:z-30 deitado:flex-col deitado:flex-nowrap deitado:justify-center-safe deitado:gap-1 deitado:overflow-y-auto"
+      >
+        {micButton}
+        {handButton}
+        <RoundButton title="Tela cheia" disabled={professors.length === 0} onClick={openFull}>
+          ⛶
+        </RoundButton>
         {canPresent && (
           <RoundButton
             title={me?.screen ? "Parar de apresentar" : "Apresentar minha tela"}
@@ -484,62 +616,43 @@ export function TurmaScreen({
             )}
           </span>
         </RoundButton>
-        <button
-          type="button"
+        <TextButton
+          icon="👥"
+          label={showClass ? "Esconder convidados" : "Mostrar convidados"}
+          title={showClass ? "Esconder convidados" : "Mostrar convidados"}
           onClick={() => setShowClass(!showClass)}
-          className="h-12 rounded-full bg-[color:var(--color-panel-2)] px-4 text-sm hover:bg-[color:var(--color-line)]"
-        >
-          {showClass ? "Esconder a turma" : "Mostrar a turma"}
-        </button>
+        />
         {professor && (
-          <button
-            type="button"
+          <TextButton
+            icon={<MicIcon off={!micsLocked} />}
+            label={micsLocked ? "Liberar microfones" : "Mutar todos"}
+            title={micsLocked ? "Liberar microfones" : "Mutar todos"}
+            alert={micsLocked}
             disabled={busy}
             onClick={() => void control(micsLocked ? "liberar" : "travar")}
-            className={`h-12 rounded-full px-4 text-sm disabled:opacity-50 ${micsLocked ? "bg-[color:var(--color-danger)]/80 text-white" : "bg-[color:var(--color-panel-2)] hover:bg-[color:var(--color-line)]"}`}
-          >
-            {micsLocked ? "Liberar microfones" : "Mutar todos"}
-          </button>
+          />
         )}
         {professor && (
-          <button
-            type="button"
+          <TextButton
+            icon={entryLocked ? "🔓" : "🔒"}
+            label={entryLocked ? "Abrir a entrada" : "Trancar a entrada"}
+            title={entryLocked ? "Abrir a entrada" : "Trancar a entrada"}
+            alert={entryLocked}
             disabled={busy}
-            title={entryLocked ? "Deixar gente nova entrar" : "Ninguém novo entra; quem já esteve na aula pode voltar"}
             onClick={() => void control(entryLocked ? "destrancar" : "trancar")}
-            className={`h-12 rounded-full px-4 text-sm disabled:opacity-50 ${entryLocked ? "bg-[color:var(--color-danger)]/80 text-white" : "bg-[color:var(--color-panel-2)] hover:bg-[color:var(--color-line)]"}`}
-          >
-            {entryLocked ? "Abrir a entrada" : "Trancar a entrada"}
-          </button>
+          />
         )}
         {professor && (
           <RoundButton
-            title="Foto da turma"
+            title="Foto do grupo"
             disabled={turma.state !== "connected" || turma.photoAt !== null}
             onClick={() => void turma.takePhoto()}
           >
             📸
           </RoundButton>
         )}
-        {canPresent && canRecord() && (
-          <button
-            type="button"
-            title={recordingSince === null ? "Gravar a aula no meu computador" : "Parar de gravar"}
-            aria-label={recordingSince === null ? "Gravar a aula no meu computador" : "Parar de gravar"}
-            disabled={turma.state !== "connected" || (recordingNow && recordingSince === null)}
-            onClick={() => void (recordingSince === null ? turma.record() : turma.stopRecording())}
-            className={`h-12 rounded-full px-4 text-sm disabled:opacity-50 ${recordingSince !== null ? "bg-[color:var(--color-danger)]/80 text-white" : "bg-[color:var(--color-panel-2)] hover:bg-[color:var(--color-line)]"}`}
-          >
-            {recordingSince === null ? (
-              <>
-                <span className="text-[color:var(--color-danger)]">●</span> Gravar
-              </>
-            ) : (
-              "■ Parar gravação"
-            )}
-          </button>
-        )}
-        <RoundButton danger title={professor ? "Encerrar a aula" : "Sair da aula"} onClick={() => void leave()}>
+        {recordButton}
+        <RoundButton danger title={professor ? "Encerrar a reunião" : "Sair da reunião"} onClick={() => void leave()}>
           📞
         </RoundButton>
       </nav>
@@ -548,7 +661,7 @@ export function TurmaScreen({
 
       {showClass && (
         <section
-          aria-label="Turma"
+          aria-label="Convidados"
           className="grid grid-cols-[repeat(auto-fill,minmax(min(30%,150px),1fr))] gap-2 [&>*]:max-w-[320px]"
         >
           {students.map((p) => (

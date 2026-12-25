@@ -191,7 +191,7 @@ export function PreCall({
             value={name}
             onChange={(e) => setName(e.target.value)}
             maxLength={40}
-            placeholder={turma ? "Como a turma vai te ver" : "Como o outro vai te ver"}
+            placeholder={turma ? "Como os outros vão te ver" : "Como o outro vai te ver"}
             className="w-full rounded-lg border border-[color:var(--color-line)] bg-[color:var(--color-panel-2)] px-4 py-3 outline-none transition focus:border-[color:var(--color-brand)]"
           />
         </label>
@@ -251,7 +251,7 @@ export function PreCall({
 
       {turma && (
         <p className="text-sm text-[color:var(--color-ink-dim)]">
-          O professor pode gravar a aula e tirar uma foto da turma. Quando isso acontece, aparece um aviso na sua tela.
+          O admin pode gravar a reunião (a imagem dele e a voz de todos) e tirar uma foto do grupo. Quando isso acontece, aparece um aviso na sua tela.
         </p>
       )}
 
@@ -266,7 +266,7 @@ export function PreCall({
         }}
         className="w-full rounded-lg bg-[color:var(--color-brand)] py-3 text-lg font-semibold text-white transition hover:brightness-110 disabled:opacity-40"
       >
-        {joining ? "Entrando…" : turma ? "Entrar na aula" : "Entrar na conversa"}
+        {joining ? "Entrando…" : turma ? "Entrar na reunião" : "Entrar na conversa"}
       </button>
     </div>
   );

@@ -90,7 +90,7 @@ export default function PrivacyPage() {
         </section>
 
         <section className="space-y-3">
-          <h2 className="text-xl font-semibold">🎓 Quando a reunião é uma turma</h2>
+          <h2 className="text-xl font-semibold">📣 Em evento, reunião ou aula</h2>
           <p className="text-[color:var(--color-ink-dim)]">
             Com muita gente, a conversa não vai direto de um aparelho ao outro: ela passa por um
             servidor nosso, que distribui as imagens. Por isso, algumas coisas mudam.
@@ -99,23 +99,24 @@ export default function PrivacyPage() {
             <li>
               <strong className="text-[color:var(--color-ink)]">Continua protegido:</strong> voz,
               imagem, tela e mensagens saem do seu aparelho já embaralhadas com uma chave que só
-              existe no link da aula. O servidor repassa sem conseguir abrir.
+              existe no link da reunião. O servidor repassa sem conseguir abrir.
             </li>
             <li>
               <strong className="text-[color:var(--color-ink)]">O link é a chave:</strong> quem tiver
-              o link inteiro consegue entrar e assistir. Envie só para a turma e, se quiser, crie a
-              aula com senha.
+              o link inteiro consegue entrar e assistir. Envie só para os convidados e, se quiser,
+              crie a reunião com senha.
             </li>
             <li>
               <strong className="text-[color:var(--color-ink)]">O servidor vê:</strong> o nome que você
               digitou, seu endereço de internet, a que horas entrou e saiu, e se abriu o microfone ou
-              levantou a mão. Isso serve para a aula funcionar e não fica guardado depois dela.
-              Seu navegador guarda um número sorteado só para aquela aula: com ele, recarregar a
-              página devolve a sua vaga e mantém o que o professor decidiu.
+              levantou a mão. Isso serve para a reunião funcionar e não fica guardado depois dela.
+              Seu navegador guarda um número sorteado só para aquela reunião: com ele, recarregar a
+              página devolve a sua vaga e mantém o que o admin decidiu.
             </li>
             <li>
-              <strong className="text-[color:var(--color-ink)]">Gravação e foto da turma:</strong> só o
-              professor faz, e todos veem um aviso na tela. O arquivo é criado e salvo no computador
+              <strong className="text-[color:var(--color-ink)]">Gravação e foto do grupo:</strong> só o
+              admin faz, e todos veem um aviso na tela. A gravação leva a imagem do admin, a tela que
+              ele apresenta e a voz de quem falar; a imagem dos convidados não entra. O arquivo é criado e salvo no computador
               dele; nenhum servidor nosso recebe cópia que consiga abrir.
             </li>
             <li>

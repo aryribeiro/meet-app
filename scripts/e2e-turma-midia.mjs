@@ -20,7 +20,7 @@ const WINDOW = Boolean(process.env.JANELA);
 const browser = await chromium.launch({
   channel: process.env.CANAL || undefined,
   headless: !WINDOW,
-  args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream=fps=20", "--autoplay-policy=no-user-gesture-required"],
+  args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream=fps=30", "--autoplay-policy=no-user-gesture-required"],
 });
 await api("/api/rooms/acorda");
 const { roomId, hostToken } = await createRoomViaDb(null, { turma: true });
@@ -29,8 +29,8 @@ const key = randomBytes(32).toString("hex");
 
 async function join_(page, name, hash) {
   await page.goto(`${BASE}/sala/${roomId}${hash}`);
-  await page.getByPlaceholder("Como a turma vai te ver").fill(name);
-  await page.locator("button:enabled", { hasText: "Entrar na aula" }).click({ timeout: 20000 });
+  await page.getByPlaceholder("Como os outros vão te ver").fill(name);
+  await page.locator("button:enabled", { hasText: "Entrar na reunião" }).click({ timeout: 20000 });
 }
 async function enter(name, hash) {
   const page = await (await browser.newContext({ permissions: ["camera", "microphone"], viewport: { width: 1280, height: 800 }, acceptDownloads: true })).newPage();
@@ -54,14 +54,16 @@ function inspect(file, label, minSeconds) {
   const info = JSON.parse(ff("ffprobe", ["-v", "error", "-count_packets", "-show_entries", "stream=codec_type,codec_name,width,height,nb_read_packets:format=duration", "-of", "json", file]).replace(/^ERRO.*/s, "{}"));
   const video = info.streams?.find((s) => s.codec_type === "video");
   const sound = info.streams?.find((s) => s.codec_type === "audio");
-  const decoded = ffmpeg(["-hide_banner", "-i", file, "-vf", "freezedetect=n=0.0001:d=1.5", "-af", "volumedetect", "-f", "null", "-"]);
+  const decoded = ffmpeg(["-hide_banner", "-i", file, "-vf", "freezedetect=n=0.0001:d=1.5,mpdecimate=hi=64:lo=32:frac=0.0001", "-af", "volumedetect", "-f", "null", "-"]);
   const seconds = Number(/time=(\d+):(\d+):([\d.]+)(?![\s\S]*time=)/.exec(decoded)?.slice(1).reduce((s, v) => s * 60 + Number(v), 0) ?? 0);
   const fps = Number(video?.nb_read_packets ?? 0) / (seconds || 1);
+  // Quadros diferentes entre si: repetir o mesmo quadro 30 vezes não é gravar a 30.
+  const moving = Number([...decoded.matchAll(/frame=\s*(\d+)/g)].at(-1)?.[1] ?? 0) / (seconds || 1);
   const loud = Number(/max_volume: (-?[\d.]+) dB/.exec(decoded)?.[1] ?? -99);
   const frozen = [...decoded.matchAll(/freeze_duration: ([\d.]+)/g)].map((m) => Number(m[1]));
-  console.log(`  ${label}: ${video?.codec_name}+${sound?.codec_name} ${video?.width}x${video?.height}, ${seconds.toFixed(1)} s, ${fps.toFixed(1)} fps, som máx. ${loud} dB, congelou ${JSON.stringify(frozen)}, ${Math.round(readFileSync(file).length / 1024)} KB, duração no arquivo ${info.format?.duration ?? "ausente"}`);
+  console.log(`  ${label}: ${video?.codec_name}+${sound?.codec_name} ${video?.width}x${video?.height}, ${seconds.toFixed(1)} s, ${fps.toFixed(1)} fps (${moving.toFixed(1)} diferentes), som máx. ${loud} dB, congelou ${JSON.stringify(frozen)}, ${Math.round(readFileSync(file).length / 1024)} KB, duração no arquivo ${info.format?.duration ?? "ausente"}`);
   check(`${label}: abre em 1080p com som`, video?.height === 1080 && loud > -50);
-  check(`${label}: tem a duração certa e não congela`, seconds >= minSeconds && fps >= 10 && frozen.length === 0, `${seconds}s ${fps}fps ${frozen}`);
+  check(`${label}: tem a duração certa e não congela`, seconds >= minSeconds && fps >= 27 && moving >= 20 && frozen.length === 0, `${seconds}s ${fps}fps ${moving} diferentes ${frozen}`);
 }
 
 try {
@@ -69,6 +71,16 @@ try {
   const students = await Promise.all([1, 2, 3].map((i) => enter(`Aluno ${i}`, `#s=${key}`)));
   const [a1, a2, a3] = students;
   await prof.locator('[data-turma-count="4"]').waitFor({ timeout: 15000 });
+
+  console.log("— Nomes —");
+  const tag = async (page, sel) => (await page.locator(sel).first().innerText()).replace(/\s+/g, " ").trim();
+  check("admin aparece como \"Admin:\" e o nome", (await tag(prof, "[data-professor] .truncate")) === "Admin: Professora", await tag(prof, "[data-professor] .truncate"));
+  const own = await a1.locator('section[aria-label="Convidados"] [data-turma-tile] .truncate').allInnerTexts();
+  check("convidado aparece só com o nome", own.some((t) => t.trim() === "Aluno 1") && !own.join().includes("você"), own.join());
+  // Trocar o nome depois de entrar, por fora da tela, é permitido pelo servidor de mídia.
+  await a2.evaluate(() => window.__turmaQA.room().localParticipant.setName("Admin: Falso"));
+  check("convidado não consegue se passar por admin", await seen(a1.getByText("Falso", { exact: true })) && (await a1.locator("[data-admin-tag]").count()) === 1);
+  await a2.evaluate(() => window.__turmaQA.room().localParticipant.setName("Aluno 2"));
 
   console.log("— Mãos levantadas —");
   const hands = prof.locator("[data-turma-hands]");
@@ -84,11 +96,20 @@ try {
   await a2.getByRole("button", { name: "Abaixar a mão" }).click();
 
   console.log("— Entrada —");
+  // Pede a entrada antes da trava e guarda sem usar, para tentar entrar depois dela.
+  const aparelho = randomBytes(16).toString("hex");
+  const stocked = (await api(T, { method: "POST", body: { name: "Estocado", aparelho } })).data;
   await prof.getByRole("button", { name: "Trancar a entrada" }).click();
   check("todos veem que a entrada está trancada", await seen(a1.getByText("entrada trancada")));
   const fresh = await (await browser.newContext({ permissions: ["camera", "microphone"] })).newPage();
   await join_(fresh, "Desconhecido", `#s=${key}`);
-  check("gente nova não entra e lê o motivo", await seen(fresh.getByText("O professor trancou a entrada")));
+  check("gente nova não entra e lê o motivo", await seen(fresh.getByText("O admin trancou a entrada")));
+  check("vaga pedida antes da trava e não usada deixa de valer", (await api(T, { method: "POST", body: { name: "Estocado", aparelho } })).status === 403);
+  const sneaky = await (await browser.newContext({ permissions: ["camera", "microphone"] })).newPage();
+  await sneaky.route("**/turma", (r) => r.fulfill({ json: stocked }));
+  await join_(sneaky, "Estocado", `#s=${key}`);
+  check("nem com a entrada já emitida na mão", await seen(sneaky.getByText("O admin tirou você desta reunião"), 15000));
+  await sneaky.context().close();
   await a3.goto("about:blank");
   await join_(a3, "Aluno 3", `#s=${key}`);
   check("quem já estava na aula consegue voltar", await seen(a3.locator('main[data-turma-state="connected"]'), 30000));
@@ -97,7 +118,7 @@ try {
   check("o segundo professor entra e vê trancada", await seen(prof2.getByRole("button", { name: "Abrir a entrada" })));
   await prof2.getByRole("button", { name: "Abrir a entrada" }).click();
   await prof.getByRole("button", { name: "Trancar a entrada" }).waitFor({ timeout: 10000 });
-  await fresh.locator("button:enabled", { hasText: "Entrar na aula" }).click({ timeout: 10000 }).catch(() => join_(fresh, "Desconhecido", `#s=${key}`));
+  await fresh.locator("button:enabled", { hasText: "Entrar na reunião" }).click({ timeout: 10000 }).catch(() => join_(fresh, "Desconhecido", `#s=${key}`));
   check("abriu: gente nova entra", await seen(fresh.locator('main[data-turma-state="connected"]'), 30000));
   await fresh.context().close();
   await prof2.context().close();
@@ -105,7 +126,7 @@ try {
 
   console.log("— Foto da turma —");
   const shot = prof.waitForEvent("download", { timeout: 30000 });
-  await prof.getByRole("button", { name: "Foto da turma" }).click();
+  await prof.getByRole("button", { name: "Foto do grupo" }).click();
   check("aluno vê a contagem antes da foto", await seen(a1.locator("[data-turma-photo]"), 3000));
   const file = await shot;
   const photo = join(OUT, "foto.jpg");
@@ -119,7 +140,10 @@ try {
   console.log("— Gravação —");
   // A janela de "salvar como" não aceita robô: devolve um arquivo de verdade do navegador.
   await prof.evaluate(() => {
+    window.__escolhas = 0;
     window.showSaveFilePicker = async (o) => {
+      window.__escolhas++;
+      await new Promise((r) => setTimeout(r, 300));
       window.__nome = o.suggestedName;
       return (window.__arquivo = await (await navigator.storage.getDirectory()).getFileHandle(o.suggestedName, { create: true }));
     };
@@ -136,13 +160,13 @@ try {
     writeFileSync(path, Buffer.from(b64, "base64"));
   };
   await a1.getByRole("button", { name: "Abrir meu microfone" }).click();
-  await prof.getByRole("button", { name: "Gravar a aula no meu computador" }).click();
-  check("alunos são avisados da gravação", await seen(a1.getByText("Esta aula está sendo gravada")));
+  await prof.getByRole("button", { name: "Gravar a reunião no meu computador" }).evaluate((b) => (b.click(), b.click()));
+  check("alunos são avisados da gravação", await seen(a1.getByText("Esta reunião está sendo gravada")));
   await prof.evaluate(() => {
     const c = Object.assign(document.createElement("canvas"), { width: 1920, height: 1080 });
     const x = c.getContext("2d");
     let n = 0;
-    const w = new Worker(URL.createObjectURL(new Blob(["setInterval(()=>postMessage(0),66)"])));
+    const w = new Worker(URL.createObjectURL(new Blob(["setInterval(()=>postMessage(0),33)"])));
     w.onmessage = () => {
       x.fillStyle = "#fff";
       x.fillRect(0, 0, 1920, 1080);
@@ -151,8 +175,11 @@ try {
       for (let l = 0; l < 24; l++) x.fillText(`Linha ${l}: a gravação precisa manter esta letra legível. Quadro ${n}`, 60, 60 + l * 42);
       n++;
     };
-    return window.__turmaQA.startScreen(c.captureStream(15));
+    return window.__turmaQA.startScreen(c.captureStream(30));
   });
+  check("clique duplo começa uma gravação só", (await prof.evaluate(() => window.__escolhas)) === 1);
+  const sending = await prof.evaluate(() => window.__turmaQA.room().localParticipant.getTrackPublication("camera").track.mediaStreamTrack.getSettings().height);
+  check("gravar em 1080p não muda a câmera que vai aos convidados", sending === 720, String(sending));
   await a1.waitForTimeout(9000);
   // Salvamento parcial: adianta o relógio para vencer o prazo de 5 minutos.
   await prof.evaluate(() => {
@@ -174,19 +201,19 @@ try {
   const video = join(OUT, name);
   await saved(video);
   inspect(video, `Gravação (${name})`, 20);
-  ffmpeg(["-y", "-ss", "12", "-i", video, "-frames:v", "1", join(OUT, "quadro.png")]);
+  for (const [t, n] of [["0.3", "camera"], ["12", "tela"]]) ffmpeg(["-y", "-ss", t, "-i", video, "-frames:v", "1", join(OUT, `quadro-${n}.png`)]);
 
   // Navegador sem "salvar como" (Firefox, Safari): sai como download, ao encerrar a aula.
   await prof.evaluate(() => delete window.showSaveFilePicker && (window.showSaveFilePicker = undefined));
-  await prof.getByRole("button", { name: "Gravar a aula no meu computador" }).click();
-  await a1.getByText("Esta aula está sendo gravada").waitFor({ timeout: 10000 });
+  await prof.getByRole("button", { name: "Gravar a reunião no meu computador" }).click();
+  await a1.getByText("Esta reunião está sendo gravada").waitFor({ timeout: 10000 });
   await a1.waitForTimeout(6000);
   const dl = prof.waitForEvent("download", { timeout: 20000 });
-  await prof.getByRole("button", { name: "Encerrar a aula" }).click();
+  await prof.getByRole("button", { name: "Encerrar a reunião" }).click();
   const last = join(OUT, "encerrada.bin");
   await (await dl).saveAs(last);
-  inspect(last, "Encerrar a aula gravando", 4);
-  check("e a aula encerra", await seen(a1.getByText("Aula encerrada")));
+  inspect(last, "Encerrar a reunião gravando", 4);
+  check("e a aula encerra", await seen(a1.getByText("Reunião encerrada")));
   console.log("  arquivos em", OUT);
 } catch (err) {
   check("roteiro completo", false, String(err));

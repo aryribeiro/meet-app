@@ -32,11 +32,11 @@ import {
 } from "@/lib/client/turmaMedia";
 import { newChatId, parseChatPayload, sanitizeChatText } from "@/lib/shared/chat";
 import {
-  TURMA_PROFESSOR,
   TURMA_SCREEN,
   TURMA_STUDENT,
   TURMA_TEACHER,
   TURMA_THUMB,
+  shownName,
 } from "@/lib/shared/turma";
 
 export interface TurmaPerson {
@@ -88,8 +88,8 @@ function person(p: Participant, room: Room): TurmaPerson {
   const sources = p.permissions?.canPublishSources ?? [];
   return {
     id: p.identity,
-    name: p.name || "Sem nome",
-    professor: p.identity.startsWith(TURMA_PROFESSOR),
+    name: shownName(p.name ?? "", isProfessor(p)),
+    professor: isProfessor(p),
     me: p === room.localParticipant,
     camera: camera && !camera.isMuted ? (camera.track ?? null) : null,
     screen: p.getTrackPublication(Track.Source.ScreenShare)?.track ?? null,
@@ -113,6 +113,8 @@ export function useTurma(opts: TurmaOptions) {
   const [photoAt, setPhotoAt] = useState<number | null>(null);
   const [recordingSince, setRecordingSince] = useState<number | null>(null);
   const recordingRef = useRef<Recording | null>(null);
+  /** Escolhendo o arquivo: um segundo clique não pode começar outra gravação. */
+  const recordStarting = useRef(false);
   const deskRef = useRef<PhotoDesk | null>(null);
   const [messages, setMessages] = useState<TurmaMessage[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
@@ -126,8 +128,8 @@ export function useTurma(opts: TurmaOptions) {
     if (!isE2EESupported()) {
       stopAll();
       onEndRef.current(
-        "Este navegador não serve para a aula",
-        "Ele não consegue proteger a aula de ponta a ponta. Abra o link no Chrome, Edge, Firefox ou Safari atualizado.",
+        "Este navegador não serve para a reunião",
+        "Ele não consegue proteger a reunião de ponta a ponta. Abra o link no Chrome, Edge, Firefox ou Safari atualizado.",
       );
       return;
     }
@@ -219,7 +221,7 @@ export function useTurma(opts: TurmaOptions) {
         try {
           const msg = parseChatPayload(JSON.parse(new TextDecoder().decode(bytes)));
           if (!msg) return;
-          const item = { id: `${from.identity}:${msg.id}`, from: from.name || "Sem nome", professor: from.identity.startsWith(TURMA_PROFESSOR), mine: false, text: msg.text, at: Date.now() };
+          const item = { id: `${from.identity}:${msg.id}`, from: shownName(from.name ?? "", isProfessor(from)), professor: isProfessor(from), mine: false, text: msg.text, at: Date.now() };
           setMessages((prev) => [...prev, item].slice(-CHAT_KEEP));
         } catch {
           // mensagem inválida: ignorada
@@ -237,13 +239,13 @@ export function useTurma(opts: TurmaOptions) {
         if (left) return;
         stopAll();
         if (reason === DisconnectReason.ROOM_DELETED) {
-          onEndRef.current("Aula encerrada", "O link desta aula deixou de funcionar. Até a próxima!");
+          onEndRef.current("Reunião encerrada", "O link desta reunião deixou de funcionar. Até a próxima!");
         } else if (reason === DisconnectReason.PARTICIPANT_REMOVED) {
-          onEndRef.current("Você saiu da aula", "O professor tirou você desta aula.");
+          onEndRef.current("Você saiu da reunião", "O admin tirou você desta reunião.");
         } else if (reason === DisconnectReason.DUPLICATE_IDENTITY) {
-          onEndRef.current("A aula abriu em outra aba", "Você entrou de novo por este navegador. Continue na aba mais recente.");
+          onEndRef.current("A reunião abriu em outra aba", "Você entrou de novo por este navegador. Continue na aba mais recente.");
         } else {
-          onEndRef.current("A conexão com a aula caiu", "Verifique sua internet e abra o link de novo para voltar.");
+          onEndRef.current("A conexão com a reunião caiu", "Verifique sua internet e abra o link de novo para voltar.");
         }
       });
 
@@ -276,8 +278,8 @@ export function useTurma(opts: TurmaOptions) {
         stopAll();
         void room.disconnect();
         onEndRef.current(
-          "Não conseguimos entrar na aula",
-          "O servidor da turma não respondeu, ou a aula está cheia. Abra o link de novo em alguns instantes.",
+          "Não conseguimos entrar na reunião",
+          "O servidor não respondeu, ou a reunião está cheia. Abra o link de novo em alguns instantes.",
         );
       }
     })();
@@ -303,7 +305,7 @@ export function useTurma(opts: TurmaOptions) {
       else if (pub.isMuted) await pub.unmute();
       else await pub.mute();
     } catch {
-      setNotice("O professor desligou os microfones. Levante a mão para falar.");
+      setNotice("O admin desligou os microfones. Levante a mão para falar.");
     }
   }, [stream]);
 
@@ -364,13 +366,17 @@ export function useTurma(opts: TurmaOptions) {
     recordingRef.current = null;
     setRecordingSince(null);
     await rec.stop();
-    await roomRef.current?.localParticipant.setAttributes({ gravando: "" }).catch(() => undefined);
+    // Se outra gravação começou enquanto esta fechava, o aviso continua na tela de todos.
+    if (!recordingRef.current && !recordStarting.current) {
+      await roomRef.current?.localParticipant.setAttributes({ gravando: "" }).catch(() => undefined);
+    }
     setNotice("Gravação salva no seu computador.");
   }, []);
 
   const record = useCallback(async () => {
     const room = roomRef.current;
-    if (!room || recordingRef.current) return;
+    if (!room || recordingRef.current || recordStarting.current) return;
+    recordStarting.current = true;
     try {
       const rec = await startRecording(
         room,
@@ -389,6 +395,8 @@ export function useTurma(opts: TurmaOptions) {
     } catch {
       void room.localParticipant.setAttributes({ gravando: "" }).catch(() => undefined);
       setNotice("Não foi possível gravar neste navegador. Use o Chrome ou o Edge no computador.");
+    } finally {
+      recordStarting.current = false;
     }
   }, []);
 

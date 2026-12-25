@@ -17,8 +17,8 @@ const hash = `#s=${randomBytes(32).toString("hex")}`;
 async function enter(name) {
   const page = await (await browser.newContext({ permissions: ["camera", "microphone"] })).newPage();
   await page.goto(`${BASE}/sala/${roomId}${hash}`);
-  await page.getByPlaceholder("Como a turma vai te ver").fill(name);
-  await page.locator("button:enabled", { hasText: "Entrar na aula" }).click({ timeout: 20000 });
+  await page.getByPlaceholder("Como os outros vão te ver").fill(name);
+  await page.locator("button:enabled", { hasText: "Entrar na reunião" }).click({ timeout: 20000 });
   return page;
 }
 try {
@@ -26,7 +26,7 @@ try {
   const ok = await Promise.all(inside.map((p) => p.locator('main[data-turma-state="connected"]').waitFor({ timeout: 40000 }).then(() => true, () => false)));
   check(`entram ${LIMITE} pessoas`, ok.every(Boolean), String(ok));
   const extra = await enter("Um a mais");
-  check("a próxima recebe aviso claro", await extra.getByText("a aula está cheia").waitFor({ timeout: 40000 }).then(() => true, () => false));
+  check("a próxima recebe aviso claro", await extra.getByText("a reunião está cheia").waitFor({ timeout: 40000 }).then(() => true, () => false));
   check("ninguém caiu por causa disso", (await inside[0].locator(`[data-turma-count="${LIMITE}"]`).count()) === 1);
 } catch (err) {
   check("roteiro completo", false, String(err));

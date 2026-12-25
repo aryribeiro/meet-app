@@ -25,7 +25,7 @@ export async function POST(
     try {
       await closeTurma(id);
     } catch {
-      return json({ error: "O servidor da turma não respondeu. Tente de novo." }, 502);
+      return json({ error: "O servidor da reunião não respondeu. Tente de novo." }, 502);
     }
   }
   const c = db();

@@ -1,5 +1,8 @@
 @import "tailwindcss";
 
+/* Celular deitado: pouca altura, a imagem principal vem primeiro. */
+@custom-variant deitado (@media (orientation: landscape) and (max-height: 500px));
+
 @theme {
   --color-ink: #e8ecf1;
   --color-ink-dim: #9aa7b5;

@@ -1,7 +1,7 @@
 import { db } from "@/lib/server/db";
 import { verifyPassword } from "@/lib/server/auth";
 import { badRequest, json, notFound, prepare, readBody, unauthorized } from "@/lib/server/http";
-import { admitStudent, studentIdentity, studentRule, turmaServer, turmaState, turmaToken } from "@/lib/server/turma";
+import { studentIdentity, studentRule, turmaServer, turmaState, turmaToken } from "@/lib/server/turma";
 import { ROOM_MAX_LIFE_MS } from "@/lib/shared/constants";
 import { TURMA_NAME_MAX } from "@/lib/shared/turma";
 
@@ -28,7 +28,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   const row = res.rows[0];
   if (!row || !turma || String(row["status"]) !== "open" || Number(row["expires_at"]) < Date.now()) return notFound();
   const server = turmaServer();
-  if (!server) return json({ error: "O servidor de turmas não está configurado." }, 503);
+  if (!server) return json({ error: "O servidor de reuniões não está configurado." }, 503);
 
   const token = body["token"];
   if (token !== undefined && token !== row["host_token"]) return unauthorized();
@@ -50,9 +50,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     const identity = studentIdentity(id, device);
     const rule = await studentRule(id, identity);
     if (!rule) return notFound();
-    if (rule.removed) return json({ error: "O professor tirou você desta aula." }, 403);
-    if (!(await admitStudent(id, identity))) {
-      return json({ error: "O professor trancou a entrada desta aula. Peça a ele para abrir." }, 403);
+    if (rule.removed) return json({ error: "O admin tirou você desta reunião." }, 403);
+    if (rule.lockedOut) {
+      return json({ error: "O admin trancou a entrada desta reunião. Peça a ele para abrir." }, 403);
     }
     student = { identity, micLocked: rule.micLocked };
   }

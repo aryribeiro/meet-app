@@ -25,29 +25,35 @@ async function announce(roomId: string): Promise<void> {
   await rooms().updateRoomMetadata(roomId, JSON.stringify(await turmaState(roomId)));
 }
 
-/** Tranca ou abre a entrada. Quem já entrou nesta aula continua podendo voltar. */
-export async function setEntryLock(roomId: string, locked: boolean): Promise<void> {
-  await db().execute({ sql: "UPDATE classes SET entry_locked = ? WHERE room_id = ?", args: [locked ? 1 : 0, roomId] });
-  await announce(roomId);
-}
-
 /**
- * Anota a chegada do aluno; false = a entrada está trancada e ele nunca esteve aqui.
- * Conferir e anotar é um comando só: quem chega no instante da trava não passa no meio.
+ * Tranca ou abre a entrada. Quem já entrou de verdade continua podendo voltar; pedir a
+ * entrada sem usar não conta. Quem está na sala agora é anotado junto com a trava: o aviso
+ * de chegada dele pode ainda estar a caminho.
  */
-export async function admitStudent(roomId: string, identity: string): Promise<boolean> {
-  const [, seen] = await db().batch(
+export async function setEntryLock(roomId: string, locked: boolean): Promise<void> {
+  const present = locked ? await rooms().listParticipants(roomId) : [];
+  await db().batch(
     [
-      {
-        sql: `INSERT OR IGNORE INTO class_people (room_id, person)
-              SELECT room_id, ? FROM classes WHERE room_id = ? AND entry_locked = 0`,
-        args: [identity, roomId],
-      },
-      { sql: "SELECT 1 FROM class_people WHERE room_id = ? AND person = ?", args: [roomId, identity] },
+      ...present.filter((p) => !p.identity.startsWith(TURMA_PROFESSOR)).map((p) => ({
+        sql: `INSERT INTO class_people (room_id, person, joined) VALUES (?, ?, 1)
+              ON CONFLICT (room_id, person) DO UPDATE SET joined = 1`,
+        args: [roomId, p.identity],
+      })),
+      { sql: "UPDATE classes SET entry_locked = ? WHERE room_id = ?", args: [locked ? 1 : 0, roomId] },
     ],
     "write",
   );
-  return (seen?.rows.length ?? 0) > 0;
+  await announce(roomId);
+}
+
+/** Anota quem chegou, se a entrada está aberta. Conferir e anotar é um comando só. */
+async function markJoined(roomId: string, identity: string): Promise<void> {
+  await db().execute({
+    sql: `INSERT INTO class_people (room_id, person, joined)
+          SELECT room_id, ?, 1 FROM classes WHERE room_id = ? AND entry_locked = 0
+          ON CONFLICT (room_id, person) DO UPDATE SET joined = 1`,
+    args: [identity, roomId],
+  });
 }
 
 /** Vaga do aluno: o mesmo navegador volta sempre com ela, e só ele conhece o código que a gera. */
@@ -55,9 +61,9 @@ export const studentIdentity = (roomId: string, device: string) =>
   `aluno-${createHash("sha256").update(`${roomId}:${device}`).digest("hex").slice(0, 24)}`;
 
 /** O que vale agora para este aluno; null = a aula acabou. */
-export async function studentRule(roomId: string, identity: string): Promise<{ removed: boolean; micLocked: boolean } | null> {
+export async function studentRule(roomId: string, identity: string): Promise<{ removed: boolean; lockedOut: boolean; micLocked: boolean } | null> {
   const res = await db().execute({
-    sql: `SELECT c.mics_locked, p.mic, p.removed FROM rooms r
+    sql: `SELECT c.mics_locked, c.entry_locked, p.mic, p.removed, p.joined FROM rooms r
           JOIN classes c ON c.room_id = r.id
           LEFT JOIN class_people p ON p.room_id = r.id AND p.person = ?
           WHERE r.id = ? AND r.status = 'open' AND r.expires_at > ?`,
@@ -66,7 +72,11 @@ export async function studentRule(roomId: string, identity: string): Promise<{ r
   const row = res.rows[0];
   if (!row) return null;
   const locked = row["mic"] === null ? Number(row["mics_locked"]) === 1 : Number(row["mic"]) === 0;
-  return { removed: Number(row["removed"] ?? 0) === 1, micLocked: locked };
+  return {
+    removed: Number(row["removed"] ?? 0) === 1,
+    lockedOut: Number(row["entry_locked"]) === 1 && Number(row["joined"] ?? 0) !== 1,
+    micLocked: locked,
+  };
 }
 
 const STUDENT_SOURCES = [TrackSource.CAMERA, TrackSource.MICROPHONE];
@@ -183,6 +193,7 @@ export async function onTurmaEvent(body: string, signature: string): Promise<boo
   if (event.event !== "participant_joined" || !person || !/^[a-z2-9]{10}$/.test(roomId)) return true;
   const professor = person.identity.startsWith(TURMA_PROFESSOR);
   let locked = !(person.permission?.canPublishSources ?? []).includes(TrackSource.MICROPHONE);
+  if (!professor) await markJoined(roomId, person.identity);
   for (;;) {
     const rule = await studentRule(roomId, person.identity);
     if (!rule) {
@@ -190,7 +201,7 @@ export async function onTurmaEvent(body: string, signature: string): Promise<boo
       return true;
     }
     if (professor) return true;
-    if (rule.removed) {
+    if (rule.removed || rule.lockedOut) {
       await rooms().removeParticipant(roomId, person.identity).catch(goneIsFine);
       return true;
     }

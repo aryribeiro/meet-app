@@ -16,12 +16,12 @@ export default function HomePage() {
           <div className="space-y-4">
             <h1 className="text-5xl font-bold tracking-tight">🎥 Meet App!</h1>
             <p className="text-sm font-semibold uppercase tracking-widest text-[color:var(--color-brand)]">
-              Conversa Privada a Dois
+              Evento / Reunião / Aula
             </p>
             <p className="mx-auto max-w-xl text-lg text-[color:var(--color-ink-dim)]">
-              Chamadas de vídeo e voz entre duas pessoas, com privacidade de verdade: a
-              conversa vai direto de um aparelho ao outro, sem passar por servidores no
-              caminho. Nada é gravado, nada fica guardado.
+              Vídeo e voz com privacidade de verdade. A dois, a conversa vai direto de um
+              aparelho ao outro. Em grupo, ela passa pelo nosso servidor já embaralhada, e
+              nem ele consegue abrir. Nada fica guardado conosco.
             </p>
           </div>
 
