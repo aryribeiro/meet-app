@@ -56,7 +56,7 @@ async function joinAs(page, url, name, photoColor = null) {
   // RELAY=1: força o modo relay-only (toggle de privacidade) — prova que a
   // mídia atravessa o TURN de verdade, não só que candidates existem.
   if (process.env.RELAY === "1") {
-    const cb = page.locator("input[type=checkbox]");
+    const cb = page.getByRole("checkbox", { name: /esconder meu endereço/ });
     await cb.waitFor({ timeout: 10000 });
     await cb.check();
   }
