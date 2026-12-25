@@ -1,5 +1,5 @@
 // Teste do modelo/validação do webchat em Node puro (mesma função da chamada).
-import { checkFile, parseChatPayload, sanitizeChatText, sanitizeFileName } from "../src/lib/shared/chat.ts";
+import { checkFile, filesFromPaste, parseChatPayload, sanitizeChatText, sanitizeFileName } from "../src/lib/shared/chat.ts";
 import { CHAT_MAX_CHARS, FILE_MAX_BYTES } from "../src/lib/shared/constants.ts";
 import { check, summary } from "./_helpers.mjs";
 
@@ -50,5 +50,11 @@ check("acima de 20 MB recusado", checkFile("video.mp4", FILE_MAX_BYTES + 1).ok =
 check("exatamente 20 MB aceito", checkFile("video.mp4", FILE_MAX_BYTES).ok === true);
 check("vazio recusado", checkFile("a.pdf", 0).ok === false);
 check("nome sanitizado devolvido", (() => { const r = checkFile("../evil<>.pdf", 5); return r.ok && r.name === "evil__.pdf"; })());
+
+const pasted = (name, text = "") => filesFromPaste([new File(["x"], name, { type: "image/png" })], text, new Date(2026, 11, 25, 9, 5, 7)).map((f) => f.name).join();
+check("colar: arquivo do computador entra com o próprio nome", pasted("contrato.pdf") === "contrato.pdf");
+check("colar: print ganha a hora no nome", pasted("image.png") === "imagem-09h05m07.png");
+check("colar: texto do Word ou Excel vale mais que a imagem dele", pasted("image.png", "Total 120") === "");
+check("colar: no Mac, o nome do arquivo como texto não atrapalha", pasted("contrato.pdf", "contrato.pdf") === "contrato.pdf");
 
 summary("Webchat (modelo)");

@@ -31,8 +31,10 @@ import {
   type PhotoDesk,
   type Recording,
 } from "@/lib/client/turmaMedia";
-import { newChatId, parseChatPayload, sanitizeChatText } from "@/lib/shared/chat";
+import { receiveTurmaFiles, sendTurmaFile } from "@/lib/client/turmaFiles";
+import { checkFile, newChatId, parseChatPayload, sanitizeChatText, type FileTransfer } from "@/lib/shared/chat";
 import {
+  TURMA_FILES_KEEP_BYTES,
   TURMA_SCREEN,
   TURMA_STUDENT,
   TURMA_TEACHER,
@@ -63,8 +65,10 @@ export interface TurmaMessage {
   /** Pela identidade que o servidor deu, não pelo nome que a pessoa escolheu. */
   professor: boolean;
   mine: boolean;
+  /** Em mensagem de arquivo, o nome dele. */
   text: string;
   at: number;
+  file?: FileTransfer;
 }
 
 export interface TurmaOptions {
@@ -103,6 +107,23 @@ function person(p: Participant, room: Room): TurmaPerson {
   };
 }
 
+/** Solta o que saiu da lista e, acima do teto, os arquivos recebidos mais antigos. */
+function trimmed(list: TurmaMessage[]): TurmaMessage[] {
+  for (const m of list.slice(0, -CHAT_KEEP)) if (m.file?.url) URL.revokeObjectURL(m.file.url);
+  let total = 0;
+  return list
+    .slice(-CHAT_KEEP)
+    .reverse()
+    .map((m) => {
+      if (!m.file?.url) return m;
+      total += m.file.size;
+      if (total <= TURMA_FILES_KEEP_BYTES) return m;
+      URL.revokeObjectURL(m.file.url);
+      return { ...m, file: { ...m.file, url: undefined, status: "expired" as const } };
+    })
+    .reverse();
+}
+
 export function useTurma(opts: TurmaOptions) {
   const { url, token, professor, encryptionKey, stream } = opts;
   const roomRef = useRef<Room | null>(null);
@@ -118,6 +139,11 @@ export function useTurma(opts: TurmaOptions) {
   const recordStarting = useRef(false);
   const deskRef = useRef<PhotoDesk | null>(null);
   const [messages, setMessages] = useState<TurmaMessage[]>([]);
+  const patchFile = useCallback((id: string, change: Partial<FileTransfer>) => {
+    setMessages((prev) => trimmed(prev.map((m) => (m.id === id && m.file ? { ...m, file: { ...m.file, ...change } } : m))));
+  }, []);
+  /** Um envio por vez: o próximo espera o anterior. */
+  const sending = useRef<Promise<void>>(Promise.resolve());
   const [notice, setNotice] = useState<string | null>(null);
   const onEndRef = useRef(opts.onEnd);
   onEndRef.current = opts.onEnd;
@@ -180,6 +206,30 @@ export function useTurma(opts: TurmaOptions) {
         });
     };
     if (professor) deskRef.current = photoDesk(room);
+    const urls: string[] = [];
+    receiveTurmaFiles(room, {
+      start: ({ id, from, name, size }) => {
+        const who = room.remoteParticipants.get(from);
+        const admin = Boolean(who && isProfessor(who));
+        const item: TurmaMessage = {
+          id,
+          from: shownName(who?.name ?? "", admin),
+          professor: admin,
+          mine: false,
+          text: name,
+          at: Date.now(),
+          file: { size, bytes: 0, status: "receiving" },
+        };
+        setMessages((prev) => trimmed([...prev, item]));
+      },
+      progress: (id, bytes) => patchFile(id, { bytes }),
+      end: (id, blob) => {
+        if (!blob || left) return patchFile(id, { status: "failed" });
+        const url = URL.createObjectURL(blob);
+        urls.push(url);
+        patchFile(id, { status: "done", bytes: blob.size, url });
+      },
+    });
     for (const e of [
       RoomEvent.ParticipantConnected,
       RoomEvent.ParticipantDisconnected,
@@ -223,7 +273,7 @@ export function useTurma(opts: TurmaOptions) {
           const msg = parseChatPayload(JSON.parse(new TextDecoder().decode(bytes)));
           if (!msg) return;
           const item = { id: `${from.identity}:${msg.id}`, from: shownName(from.name ?? "", isProfessor(from)), professor: isProfessor(from), mine: false, text: msg.text, at: Date.now() };
-          setMessages((prev) => [...prev, item].slice(-CHAT_KEEP));
+          setMessages((prev) => trimmed([...prev, item]));
         } catch {
           // mensagem inválida: ignorada
         }
@@ -294,8 +344,9 @@ export function useTurma(opts: TurmaOptions) {
       void room.disconnect();
       worker.terminate();
       for (const el of document.querySelectorAll("[data-turma-audio]")) el.remove();
+      for (const u of urls) URL.revokeObjectURL(u);
     };
-  }, [url, token, professor, encryptionKey, stream]);
+  }, [url, token, professor, encryptionKey, stream, patchFile]);
 
   const toggleMic = useCallback(async () => {
     const room = roomRef.current;
@@ -357,9 +408,39 @@ export function useTurma(opts: TurmaOptions) {
     void room.localParticipant
       .publishData(new TextEncoder().encode(JSON.stringify(msg)), { reliable: true, topic: CHAT_TOPIC })
       .catch(() => setNotice("A mensagem não foi enviada. Tente de novo."));
-    setMessages((prev) => [...prev, { ...msg, from: "Você", professor: false, mine: true }].slice(-CHAT_KEEP));
+    setMessages((prev) => trimmed([...prev, { ...msg, from: "Você", professor: false, mine: true }]));
     return true;
   }, []);
+
+  const sendFile = useCallback(
+    (file: File): void => {
+      const room = roomRef.current;
+      const r = checkFile(file.name, file.size);
+      if (!r.ok) return setNotice(`${file.name}: ${r.reason}`);
+      if (!room) return;
+      const id = newChatId();
+      const item: TurmaMessage = {
+        id,
+        from: "Você",
+        professor: false,
+        mine: true,
+        text: r.name,
+        at: Date.now(),
+        file: { size: file.size, bytes: 0, status: "sending" },
+      };
+      setMessages((prev) => trimmed([...prev, item]));
+      sending.current = sending.current.then(async () => {
+        try {
+          await sendTurmaFile(room, file, r.name, (bytes) => patchFile(id, { bytes }));
+          patchFile(id, { status: "done" });
+        } catch {
+          patchFile(id, { status: "failed" });
+          setNotice(`${r.name} não foi enviado. Tente de novo.`);
+        }
+      });
+    },
+    [patchFile],
+  );
 
   const stopRecording = useCallback(async () => {
     const rec = recordingRef.current;
@@ -433,7 +514,7 @@ export function useTurma(opts: TurmaOptions) {
     (window as unknown as Record<string, unknown>)["__turmaQA"] = { room: () => roomRef.current, startScreen, stopScreen };
   }, [startScreen, stopScreen]);
 
-  return { people, state, micsLocked, entryLocked, photoAt, takePhoto, recordingSince, record, stopRecording, messages, notice, setNotice, toggleMic, toggleHand, startScreen, stopScreen, sendMessage };
+  return { people, state, micsLocked, entryLocked, photoAt, takePhoto, recordingSince, record, stopRecording, messages, notice, setNotice, toggleMic, toggleHand, startScreen, stopScreen, sendMessage, sendFile };
 }
 
 async function publishMic(room: Room, stream: MediaStream): Promise<void> {

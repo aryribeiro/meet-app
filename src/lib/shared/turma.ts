@@ -11,6 +11,12 @@ export const TURMA_TEACHER = { width: 1280, height: 720, bitrate: 1_200_000, fps
 /** Tela da aula: texto nítido antes de movimento; cada bit aqui se multiplica por aluno. */
 export const TURMA_SCREEN = { bitrate: 1_500_000, fps: 15 } as const;
 
+/** Arquivos no grupo: o que sobra dos 50 Mbps do servidor com a sala cheia (36 medidos). */
+export const TURMA_FILE_BITRATE = 12_000_000;
+export const TURMA_FILE_MAX_BITRATE = 8_000_000;
+/** Arquivos recebidos que seguem disponíveis; além disso, os mais antigos são soltos. */
+export const TURMA_FILES_KEEP_BYTES = 200 * 1024 * 1024;
+
 export const TURMA_NAME_MAX = 40;
 
 const COLONS = /[:\u02d0\u02f8\u0589\u05c3\u0703\u0704\u16ec\u1361\u1365\u1804\u205a\u2236\u2982\ua4fd\ua789\ufe13\ufe30\ufe55\uff1a]/g;

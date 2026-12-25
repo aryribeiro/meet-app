@@ -192,5 +192,7 @@ export const FILE_ALLOWED_EXT: readonly string[] = [
   // compactados
   "zip", "7z", "rar",
 ];
+/** Arquivos colados que esperam o envio ao mesmo tempo. */
+export const FILE_TRAY_MAX = 10;
 /** Nome de arquivo: tamanho máximo após sanitizar. */
 export const FILE_NAME_MAX = 120;

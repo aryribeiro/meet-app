@@ -195,6 +195,19 @@ async function main() {
     await host.locator('[data-chat-msg="me"] [data-chat-file-status="done"]').waitFor({ timeout: 10000 });
     check("arquivo: remetente marcou como enviado", true);
 
+    // Ctrl+V: espera o Enter e chega igual ao anexado.
+    await host.evaluate(() => {
+      const data = new DataTransfer();
+      data.items.add(new File([new Uint8Array(5000).fill(7)], "colado.pdf", { type: "application/pdf" }));
+      window.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, cancelable: true }));
+    });
+    await host.locator("[data-chat-waiting]").waitFor({ timeout: 5000 });
+    await host.waitForTimeout(500);
+    check("colar: o arquivo espera, nada sai antes do Enter", (await guest.locator('a[download="colado.pdf"]').count()) === 0);
+    await host.keyboard.press("Enter");
+    await guest.locator('[data-chat-msg="peer"] a[download="colado.pdf"]').waitFor({ timeout: 15000 });
+    check("colar: Enter envia, e a bandeja esvazia", (await host.locator("[data-chat-waiting]").count()) === 0);
+
     await fileInput(host).setInputFiles({ name: "ferramenta.exe", mimeType: "application/octet-stream", buffer: Buffer.alloc(10) });
     await host.locator("[data-chat-notice]").waitFor({ timeout: 5000 });
     const exeOnGuest = await guest.locator('[data-chat-msg="peer"]', { hasText: "ferramenta.exe" }).count();

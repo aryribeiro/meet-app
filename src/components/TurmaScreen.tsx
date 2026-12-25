@@ -11,7 +11,8 @@ import { useFullScreen } from "@/lib/client/fullScreen";
 import { useMirrorPreference } from "@/lib/client/mirror";
 import { useTurma, type TurmaMessage, type TurmaPerson } from "@/lib/client/useTurma";
 import { canRecord } from "@/lib/client/turmaMedia";
-import { CHAT_MAX_CHARS } from "@/lib/shared/constants";
+import { FileBody, useFileTray } from "@/components/ChatFiles";
+import { CHAT_MAX_CHARS, FILE_MAX_BYTES } from "@/lib/shared/constants";
 import { frameLines, isPortrait } from "@/lib/shared/video";
 
 /** Largura do palco: o que couber na altura. Celular deitado: a altura inteira. */
@@ -238,8 +239,21 @@ function RecordingClock({ since }: { since: number }) {
   return <>{s >= 3600 ? `${Math.floor(s / 3600)}:` : ""}{two(Math.floor(s / 60) % 60)}:{two(s % 60)}</>;
 }
 
-function Chat({ messages, onSend }: { messages: TurmaMessage[]; onSend: (text: string) => boolean }) {
+function Chat({
+  messages,
+  onSend,
+  onSendFile,
+  onNotice,
+}: {
+  messages: TurmaMessage[];
+  onSend: (text: string) => boolean;
+  onSendFile: (file: File) => void;
+  onNotice: (text: string) => void;
+}) {
   const [draft, setDraft] = useState("");
+  const field = useRef<HTMLInputElement | null>(null);
+  const picker = useRef<HTMLInputElement | null>(null);
+  const { waiting, take, tray } = useFileTray(field, onNotice);
   const list = useRef<HTMLUListElement | null>(null);
   const atEnd = useRef(true);
   const box = useRef<HTMLElement | null>(null);
@@ -266,24 +280,51 @@ function Chat({ messages, onSend }: { messages: TurmaMessage[]; onSend: (text: s
         className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-4 py-3 text-sm"
       >
         {messages.length === 0 && (
-          <li className="m-auto text-[color:var(--color-ink-dim)]">Todos da reunião leem as mensagens. Nada fica guardado.</li>
+          <li className="m-auto text-[color:var(--color-ink-dim)]">Todos da reunião recebem as mensagens e os arquivos (📎 ou Ctrl+V). Nada fica guardado.</li>
         )}
         {messages.map((m) => (
           <li key={m.id} data-turma-msg className="break-words">
             {m.professor && <AdminTag />}
             <strong className={m.mine ? "text-[color:var(--color-brand)]" : ""}>{m.from}:</strong>{" "}
-            <span className="whitespace-pre-wrap">{m.text}</span>
+            {m.file ? <FileBody name={m.text} file={m.file} mine={m.mine} /> : <span className="whitespace-pre-wrap">{m.text}</span>}
           </li>
         ))}
       </ul>
+      {tray}
       <form
         className="flex gap-2 border-t border-[color:var(--color-line)] p-2"
         onSubmit={(e) => {
           e.preventDefault();
+          atEnd.current = true;
+          for (const file of take()) onSendFile(file);
           if (onSend(draft)) setDraft("");
         }}
       >
         <input
+          ref={picker}
+          type="file"
+          multiple
+          data-chat-file
+          className="sr-only"
+          aria-label="Escolher arquivos para enviar a todos"
+          onChange={(e) => {
+            const chosen = Array.from(e.target.files ?? []);
+            e.target.value = "";
+            atEnd.current = true;
+            for (const file of chosen) onSendFile(file);
+          }}
+        />
+        <button
+          type="button"
+          onClick={() => picker.current?.click()}
+          title={`Enviar arquivo a todos (até ${Math.round(FILE_MAX_BYTES / 1024 / 1024)} MB)`}
+          aria-label="Enviar arquivo a todos"
+          className="w-10 shrink-0 rounded-lg border border-[color:var(--color-line)] text-lg transition hover:bg-[color:var(--color-panel-2)]"
+        >
+          📎
+        </button>
+        <input
+          ref={field}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           maxLength={CHAT_MAX_CHARS}
@@ -293,7 +334,7 @@ function Chat({ messages, onSend }: { messages: TurmaMessage[]; onSend: (text: s
         />
         <button
           type="submit"
-          disabled={!draft.trim()}
+          disabled={!draft.trim() && waiting === 0}
           className="rounded-lg bg-[color:var(--color-brand)] px-4 text-sm font-semibold text-white disabled:opacity-50"
         >
           Enviar
@@ -660,7 +701,7 @@ export function TurmaScreen({
         </RoundButton>
       </nav>
 
-      {showChat && <Chat messages={turma.messages} onSend={turma.sendMessage} />}
+      {showChat && <Chat messages={turma.messages} onSend={turma.sendMessage} onSendFile={turma.sendFile} onNotice={turma.setNotice} />}
 
       {showClass && (
         <section

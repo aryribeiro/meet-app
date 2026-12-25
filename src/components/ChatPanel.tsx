@@ -6,7 +6,8 @@
 // mensagem tem "copiar". Arquivos: só download, nunca abertos inline; nome e
 // tipo já chegam validados pelo hook. Nada é persistido — a lista morre com a aba.
 import { useEffect, useRef, useState } from "react";
-import { formatBytes, type ChatMessage } from "@/lib/shared/chat";
+import { FileBody, useFileTray } from "@/components/ChatFiles";
+import type { ChatMessage } from "@/lib/shared/chat";
 import { CHAT_MAX_CHARS, FILE_MAX_BYTES } from "@/lib/shared/constants";
 
 function timeLabel(ms: number): string {
@@ -15,53 +16,6 @@ function timeLabel(ms: number): string {
   } catch {
     return "";
   }
-}
-
-function FileBody({ msg }: { msg: ChatMessage }) {
-  const f = msg.file;
-  if (!f) return null;
-  const pct = f.size > 0 ? Math.min(100, Math.round((f.bytes / f.size) * 100)) : 0;
-  const statusText =
-    f.status === "sending"
-      ? `enviando… ${pct}%`
-      : f.status === "receiving"
-        ? `recebendo… ${pct}%`
-        : f.status === "failed"
-          ? "falhou"
-          : msg.from === "me"
-            ? "enviado"
-            : "recebido";
-  return (
-    <div className="flex min-w-48 flex-col gap-1" data-chat-file-status={f.status}>
-      <p className="flex items-center gap-2 break-all font-medium">
-        <span aria-hidden>📎</span>
-        <span data-chat-text>{msg.text}</span>
-      </p>
-      <p className="text-xs text-[color:var(--color-ink-dim)]">
-        {formatBytes(f.size)} · {statusText}
-      </p>
-      {(f.status === "sending" || f.status === "receiving") && (
-        <div
-          className="h-1.5 w-full overflow-hidden rounded-full bg-black/30"
-          role="progressbar"
-          aria-valuenow={pct}
-          aria-valuemin={0}
-          aria-valuemax={100}
-        >
-          <div className="h-full bg-[color:var(--color-brand)] transition-[width]" style={{ width: `${pct}%` }} />
-        </div>
-      )}
-      {f.status === "done" && f.url && msg.from === "peer" && (
-        <a
-          href={f.url}
-          download={msg.text}
-          className="mt-1 w-fit rounded-lg bg-[color:var(--color-brand)] px-3 py-1 text-xs font-semibold text-white hover:brightness-110"
-        >
-          Baixar
-        </a>
-      )}
-    </div>
-  );
 }
 
 function Message({ msg, peerName }: { msg: ChatMessage; peerName: string }) {
@@ -80,7 +34,7 @@ function Message({ msg, peerName }: { msg: ChatMessage; peerName: string }) {
         }`}
       >
         {msg.file ? (
-          <FileBody msg={msg} />
+          <FileBody name={msg.text} file={msg.file} mine={mine} />
         ) : (
           /* pre-wrap: quebras de linha do autor valem; tudo é TEXTO (React escapa). */
           <p className="whitespace-pre-wrap break-words" data-chat-text>
@@ -141,6 +95,8 @@ export function ChatPanel({
   const listRef = useRef<HTMLUListElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const stickToBottomRef = useRef(true);
+  const fieldRef = useRef<HTMLTextAreaElement | null>(null);
+  const { waiting, take, tray } = useFileTray(fieldRef, setNotice);
 
   // Auto-scroll só se o leitor já estava no fim (não puxar quem está lendo acima).
   useEffect(() => {
@@ -154,7 +110,18 @@ export function ChatPanel({
     return () => clearTimeout(t);
   }, [notice]);
 
+  async function sendAll(files: File[]) {
+    for (const file of files) {
+      const r = await onSendFile(file);
+      if (!r.ok && r.reason) setNotice(r.reason);
+    }
+  }
+
   function submit() {
+    if (waiting > 0 && canSend) {
+      stickToBottomRef.current = true;
+      void sendAll(take());
+    }
     if (!draft.trim()) return;
     if (onSend(draft)) {
       setDraft("");
@@ -167,8 +134,7 @@ export function ChatPanel({
     if (fileRef.current) fileRef.current.value = "";
     if (!file) return;
     stickToBottomRef.current = true;
-    const r = await onSendFile(file);
-    if (!r.ok && r.reason) setNotice(r.reason);
+    await sendAll([file]);
   }
 
   const remaining = CHAT_MAX_CHARS - Array.from(draft).length;
@@ -205,7 +171,7 @@ export function ChatPanel({
       >
         {messages.length === 0 && (
           <li className="m-auto text-center text-sm text-[color:var(--color-ink-dim)]">
-            Mande um link, um número, um &quot;não te ouço&quot; ou um arquivo — sem interromper a conversa.
+            Mande um link, um número, um &quot;não te ouço&quot; ou um arquivo (Ctrl+V também vale) — sem interromper a conversa.
           </li>
         )}
         {messages.map((m) => (
@@ -221,6 +187,8 @@ export function ChatPanel({
           {notice}
         </p>
       )}
+
+      {tray}
 
       <form
         className="flex items-end gap-2 border-t border-[color:var(--color-line)] px-3 py-2"
@@ -253,6 +221,7 @@ export function ChatPanel({
           📎
         </button>
         <textarea
+          ref={fieldRef}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
@@ -277,7 +246,7 @@ export function ChatPanel({
           )}
           <button
             type="submit"
-            disabled={!draft.trim()}
+            disabled={!draft.trim() && (waiting === 0 || !canSend)}
             className="rounded-lg bg-[color:var(--color-brand)] px-4 py-2 text-sm font-semibold text-white transition hover:brightness-110 disabled:opacity-50"
           >
             Enviar

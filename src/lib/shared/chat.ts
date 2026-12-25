@@ -13,21 +13,23 @@ export interface ChatPayload {
   at: number;
 }
 
-export type FileStatus = "sending" | "receiving" | "done" | "failed";
+export type FileStatus = "sending" | "receiving" | "done" | "failed" | "expired";
+
+export interface FileTransfer {
+  size: number;
+  /** bytes transferidos até agora (honesto: vem do canal, não de animação). */
+  bytes: number;
+  status: FileStatus;
+  /** URL de objeto para baixar — só no receptor, só quando status = done. */
+  url?: string;
+}
 
 export interface ChatMessage extends ChatPayload {
   from: "me" | "peer";
   /** Só para as minhas: o canal estava aberto na hora do envio? */
   delivered?: boolean;
   /** Mensagem de arquivo (text = nome sanitizado). */
-  file?: {
-    size: number;
-    /** bytes transferidos até agora (honesto: vem do canal, não de animação). */
-    bytes: number;
-    status: FileStatus;
-    /** URL de objeto para baixar — só no receptor, só quando status = done. */
-    url?: string;
-  };
+  file?: FileTransfer;
 }
 
 /**
@@ -74,6 +76,18 @@ export function checkFile(name: string, size: number): { ok: true; name: string 
     return { ok: false, reason: `Acima do limite de ${Math.round(FILE_MAX_BYTES / 1024 / 1024)} MB.` };
   }
   return { ok: true, name: clean };
+}
+
+/**
+ * O que um Ctrl+V trouxe de arquivo. Word e Excel põem, junto do texto copiado, uma imagem
+ * dele: aí vale o texto. O Mac põe o nome do arquivo como texto: aí vale o arquivo.
+ * Print não tem nome próprio ("image.png"): ganha a hora, para dois não se confundirem.
+ */
+export function filesFromPaste(files: File[], text: string, now = new Date()): File[] {
+  if (text.trim() && !files.some((f) => text.includes(f.name))) return [];
+  const two = (n: number) => String(n).padStart(2, "0");
+  const stamp = `${two(now.getHours())}h${two(now.getMinutes())}m${two(now.getSeconds())}`;
+  return files.map((f) => (f.name === "image.png" ? new File([f], `imagem-${stamp}.png`, { type: f.type }) : f));
 }
 
 export function formatBytes(n: number): string {
