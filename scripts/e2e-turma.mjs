@@ -1,0 +1,206 @@
+// Modo turma de verdade: professor e alunos em navegadores, mídia pelo LiveKit próprio.
+// Prova o que chega (não o que a tela diz) e tenta furar as regras como um aluno faria.
+//
+//   BASE_URL=https://... node scripts/e2e-turma.mjs     ALUNOS=3 (padrão)
+//   FOTO=prefixo  salva a tela do professor e a do aluno
+import { randomBytes } from "node:crypto";
+import { chromium } from "playwright";
+import { api, check, createRoomViaDb, loadEnv, summary } from "../tests/_helpers.mjs";
+
+loadEnv();
+const BASE = process.env.BASE_URL ?? "http://localhost:3000";
+const ALUNOS = Number(process.env.ALUNOS ?? 3);
+const browser = await chromium.launch({
+  channel: process.env.CANAL || undefined,
+  args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream=fps=20", "--autoplay-policy=no-user-gesture-required"],
+});
+await api("/api/rooms/acorda"); // o app cria as tabelas na primeira visita
+const { roomId, hostToken } = await createRoomViaDb(null, { turma: true });
+const key = randomBytes(32).toString("hex");
+
+async function enter(name, hash) {
+  const page = await (await browser.newContext({ permissions: ["camera", "microphone"], viewport: { width: 1280, height: 800 } })).newPage();
+  page.on("dialog", (d) => void d.accept());
+  await page.goto(`${BASE}/sala/${roomId}${hash}`);
+  await page.getByPlaceholder("Como a turma vai te ver").fill(name);
+  await page.locator("button:enabled", { hasText: "Entrar na aula" }).click({ timeout: 20000 });
+  await page.locator('main[data-turma-state="connected"]').waitFor({ timeout: 30000 });
+  return page;
+}
+
+/** O que chega de cada pessoa em 3 s: quadros abertos, linhas e som. */
+const received = (page) =>
+  page.evaluate(async () => {
+    const room = window.__turmaQA.room();
+    const read = async () => {
+      const out = {};
+      for (const p of room.remoteParticipants.values()) {
+        for (const pub of p.trackPublications.values()) {
+          if (!pub.track?.receiver) continue;
+          for (const s of (await pub.track.receiver.getStats()).values()) {
+            if (s.type === "inbound-rtp") {
+              out[`${p.name}/${pub.source}`] = { frames: s.framesDecoded ?? 0, lines: s.frameHeight ?? 0, bytes: s.bytesReceived, energy: s.totalAudioEnergy ?? 0 };
+            }
+          }
+        }
+      }
+      return out;
+    };
+    const a = await read();
+    await new Promise((r) => setTimeout(r, 3000));
+    const b = await read();
+    return Object.fromEntries(
+      Object.entries(b).map(([k, v]) => [k, {
+        fps: Math.round((v.frames - (a[k]?.frames ?? 0)) / 3),
+        lines: v.lines,
+        kbps: Math.round(((v.bytes - (a[k]?.bytes ?? 0)) * 8) / 3000),
+        sound: v.energy > (a[k]?.energy ?? 0),
+      }]),
+    );
+  });
+/** Camadas que a câmera está mandando. */
+const sentBy = (page) =>
+  page.evaluate(async () => {
+    const pub = window.__turmaQA.room().localParticipant.getTrackPublication("camera");
+    const all = [...(await pub.track.sender.getStats()).values()].filter((s) => s.type === "outbound-rtp");
+    return all.map((s) => ({ rid: s.rid, lines: s.frameHeight, fps: s.framesPerSecond, active: s.active, alvo: s.targetBitrate, limite: s.qualityLimitationReason }));
+  });
+const until = async (fn, ms = 15000) => {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await fn();
+    if (v || Date.now() > end) return v;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+};
+/** Tenta publicar por fora da tela, como faria um aluno mexendo no navegador. */
+const force = (page, source) =>
+  page.evaluate(async (src) => {
+    const room = window.__turmaQA.room();
+    const canvas = document.createElement("canvas");
+    canvas.getContext("2d");
+    const track = src === "microphone" ? new AudioContext().createMediaStreamDestination().stream.getAudioTracks()[0] : canvas.captureStream(5).getVideoTracks()[0];
+    return Promise.race([
+      room.localParticipant.publishTrack(track, { source: src }).then(() => "entrou", () => "recusado"),
+      new Promise((r) => setTimeout(() => r("recusado (sem resposta)"), 12000)),
+    ]);
+  }, source);
+const micOf = (page, name) =>
+  page.evaluate((n) => [...window.__turmaQA.room().remoteParticipants.values()].some((p) => p.name === n && p.isMicrophoneEnabled), name);
+
+try {
+  console.log("— Portas —");
+  const T = `/api/rooms/${roomId}/turma`;
+  check("a sala se apresenta como turma", (await api(`/api/rooms/${roomId}`)).data?.turma === true);
+  check("ninguém entra nela como conversa a dois", (await api(`/api/rooms/${roomId}/join`, { method: "POST", body: {} })).status === 409);
+  check("token errado não vira professor", (await api(T, { method: "POST", body: { name: "X", token: "0".repeat(64) } })).status === 401);
+  check("sem token de professor não há moderação", (await api(`${T}/controle`, { method: "POST", body: { acao: "travar" } })).status === 401);
+  const duo = await createRoomViaDb();
+  check("conversa a dois não abre como turma", (await api(`/api/rooms/${duo.roomId}/turma`, { method: "POST", body: { name: "X" } })).status === 404);
+  await api(`/api/rooms/${duo.roomId}/end`, { method: "POST", body: { token: duo.hostToken } });
+  const locked = await createRoomViaDb("segredo1", { turma: true });
+  const withPass = (password) => api(`/api/rooms/${locked.roomId}/turma`, { method: "POST", body: { name: "X", password } });
+  check("turma com senha: errada não entra, certa entra", (await withPass("errada")).status === 401 && (await withPass("segredo1")).status === 200);
+  await api(`/api/rooms/${locked.roomId}/end`, { method: "POST", body: { token: locked.hostToken } });
+
+  console.log("— Aula —");
+  const prof = await enter("Professora", `#k=${hostToken}&s=${key}`);
+  const students = [];
+  for (let i = 1; i <= ALUNOS; i++) students.push(await enter(`Aluno ${i}`, `#s=${key}`));
+  const [a1, a2] = students;
+  await prof.locator(`[data-turma-count="${ALUNOS + 1}"]`).waitFor({ timeout: 15000 });
+  check(`professora vê ${ALUNOS} alunos`, true);
+  // A camada de 720p só sai quando alguém a pede, e sobe conforme a rede mostra folga.
+  const t0 = Date.now();
+  let atA1;
+  const hd = await until(async () => {
+    atA1 = await received(a1);
+    return atA1["Professora/camera"]?.lines === 720 && atA1["Professora/camera"].fps >= 12;
+  }, 30000);
+  console.log(`  no aluno 1 após ${Math.round((Date.now() - t0) / 1000)} s:`, JSON.stringify(atA1));
+  if (!hd) console.log("  a professora envia:", JSON.stringify(await sentBy(prof)));
+  check("aluno recebe a professora em 720p, com voz", hd && atA1["Professora/microphone"]?.sound);
+  const atProf = await received(prof);
+  const thumbs = Object.entries(atProf).filter(([k]) => /^Aluno.*camera/.test(k));
+  check("miniaturas chegam na camada pequena (180p)", thumbs.length === ALUNOS && thumbs.every(([, v]) => v.lines === 180 && v.fps >= 8), JSON.stringify(atProf));
+  check("alunos entram calados", !Object.keys(atProf).some((k) => /^Aluno.*microphone/.test(k)));
+
+  console.log("— Chave —");
+  const spy = await enter("Intruso", `#s=${randomBytes(32).toString("hex")}`);
+  await spy.waitForTimeout(4000);
+  const atSpy = await received(spy);
+  console.log("  no intruso:", JSON.stringify(atSpy));
+  check("com a chave errada chegam dados, mas nenhum quadro abre", (atSpy["Professora/camera"]?.kbps ?? 0) > 20 && Object.values(atSpy).every((v) => v.fps <= 0 && !v.sound), JSON.stringify(atSpy));
+  await prof.getByRole("button", { name: "Tirar Intruso da aula" }).click({ force: true });
+  check("professora tira da aula", await spy.getByText("O professor tirou você desta aula").waitFor({ timeout: 10000 }).then(() => true, () => false));
+
+  console.log("— Microfones —");
+  await a1.getByRole("button", { name: "Abrir meu microfone" }).click();
+  check("aluno abre o microfone e a professora ouve", await until(async () => (await received(prof))["Aluno 1/microphone"]?.sound));
+  await prof.getByRole("button", { name: "Mutar todos" }).click();
+  check("mutar todos corta quem falava", await until(async () => !(await micOf(prof, "Aluno 1"))));
+  await a1.locator("[data-turma-locked]").waitFor({ timeout: 10000 });
+  check("o botão do aluno fica travado", await until(() => a1.getByRole("button", { name: "O professor desligou os microfones" }).isDisabled()));
+  const forcedMic = await force(a1, "microphone");
+  await prof.waitForTimeout(1500);
+  check(`aluno força o microfone por fora da tela: ${forcedMic}`, !(await micOf(prof, "Aluno 1")) && forcedMic !== "entrou");
+  await a2.getByRole("button", { name: "Levantar a mão" }).click();
+  await prof.locator('[data-turma-tile]', { hasText: "✋" }).waitFor({ timeout: 8000 });
+  const first = await prof.locator('section[aria-label="Turma"] [data-turma-tile]').first().innerText();
+  check("mão levantada aparece primeiro para a professora", first.includes("Aluno 2"), first);
+  await prof.getByRole("button", { name: "Deixar Aluno 2 falar" }).click({ force: true });
+  await a2.locator('button[aria-label="Abrir meu microfone"]:enabled').click({ timeout: 10000 });
+  check("só o aluno liberado fala", (await until(() => micOf(prof, "Aluno 2"))) && !(await micOf(prof, "Aluno 1")));
+  const late = await enter("Atrasado", `#s=${key}`);
+  check("quem chega depois também entra travado", await late.getByRole("button", { name: "O professor desligou os microfones" }).isDisabled());
+  await late.getByRole("button", { name: "Sair da aula" }).click();
+  await prof.getByRole("button", { name: "Liberar microfones" }).click();
+  await a1.locator('button[aria-label="Abrir meu microfone"]:enabled').click({ timeout: 10000 });
+  check("liberou: o aluno volta a falar", await until(async () => (await received(prof))["Aluno 1/microphone"]?.sound));
+
+  console.log("— Tela, mensagens e fim —");
+  const forcedScreen = await force(a1, "screen_share");
+  check(`aluno força a apresentação de tela: ${forcedScreen}`, forcedScreen !== "entrou" && (await prof.locator("[data-turma-screen]").count()) === 0);
+  await prof.evaluate(() => {
+    const c = document.createElement("canvas");
+    c.width = 1920;
+    c.height = 1080;
+    const x = c.getContext("2d");
+    let n = 0;
+    setInterval(() => {
+      x.fillStyle = "#fff";
+      x.fillRect(0, 0, 1920, 1080);
+      x.fillStyle = "#111";
+      x.font = "28px sans-serif";
+      for (let l = 0; l < 34; l++) x.fillText(`Linha ${l + (n >> 4)} da aula: letras pequenas precisam continuar legíveis para a turma inteira.`, 40, 40 + l * 31);
+      n++;
+    }, 66);
+    return window.__turmaQA.startScreen(c.captureStream(15));
+  });
+  await a1.locator("[data-turma-screen] video").waitFor({ timeout: 15000 });
+  await a1.waitForTimeout(6000);
+  const screen = (await received(a1))["Professora/screen_share"];
+  check(`tela chega em 1080p (${screen?.fps} fps, ${screen?.kbps} kbps)`, screen?.lines === 1080 && screen.fps >= 10, JSON.stringify(screen));
+  await a1.getByRole("button", { name: "Mostrar mensagens" }).click();
+  await a1.getByLabel("Mensagem para a turma").fill("Boa tarde, turma!");
+  await a1.getByRole("button", { name: "Enviar" }).click();
+  await a2.getByRole("button", { name: "Mostrar mensagens" }).click();
+  check("mensagem chega com o nome de quem escreveu", await a2.locator("[data-turma-msg]", { hasText: "Aluno 1: Boa tarde, turma!" }).waitFor({ timeout: 8000 }).then(() => true, () => false));
+  if (process.env.FOTO) {
+    await prof.screenshot({ path: `${process.env.FOTO}-professor.png`, fullPage: true });
+    await a1.screenshot({ path: `${process.env.FOTO}-aluno.png`, fullPage: true });
+    await a2.setViewportSize({ width: 390, height: 844 });
+    await a2.waitForTimeout(1500);
+    await a2.screenshot({ path: `${process.env.FOTO}-celular.png`, fullPage: true });
+  }
+  await prof.getByRole("button", { name: "Encerrar a aula" }).click();
+  const ended = await Promise.all(students.map((s) => s.getByText("Aula encerrada").waitFor({ timeout: 10000 }).then(() => true, () => false)));
+  check("encerrar tira todo mundo", ended.every(Boolean));
+  check("o link deixa de funcionar", (await api(`/api/rooms/${roomId}`)).status === 404);
+} catch (err) {
+  check("roteiro completo", false, String(err));
+} finally {
+  await api(`/api/rooms/${roomId}/end`, { method: "POST", body: { token: hostToken } });
+  await browser.close();
+}
+summary("Turma");

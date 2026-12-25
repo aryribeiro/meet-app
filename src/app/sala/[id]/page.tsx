@@ -4,16 +4,29 @@
 // viaja no FRAGMENTO da URL (#k=...) — o fragmento nunca é enviado ao servidor,
 // então não aparece em logs de acesso.
 import { use, useCallback, useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { PreCall, type PreCallResult } from "@/components/PreCall";
 import { CallScreen } from "@/components/CallScreen";
 import { useWebRTCCall } from "@/lib/client/useWebRTCCall";
 import { fetchIceServers } from "@/lib/client/signaling";
+import { turmaKeyFrom, type TurmaRole } from "@/lib/shared/turma";
+
+// Só quem entra numa turma baixa a parte do servidor de mídia.
+const TurmaScreen = dynamic(() => import("@/components/TurmaScreen").then((m) => m.TurmaScreen), { ssr: false });
 
 interface RoomInfo {
   requiresPassword: boolean;
   seatTaken: boolean;
+  turma: boolean;
+}
+
+export interface TurmaSession {
+  url: string;
+  token: string;
+  role: TurmaRole;
+  micsLocked: boolean;
 }
 
 interface JoinedSession {
@@ -27,7 +40,9 @@ type PageState =
   | { phase: "loading" }
   | { phase: "gone" }
   | { phase: "precall"; info: RoomInfo; relayAvailable: boolean; error: string | null }
-  | { phase: "call"; session: JoinedSession };
+  | { phase: "call"; session: JoinedSession }
+  | { phase: "turma"; session: TurmaSession; profile: PreCallResult; key: string }
+  | { phase: "turma-end"; title: string; body: string };
 
 function EndCard({ title, body }: { title: string; body: string }) {
   return (
@@ -153,6 +168,7 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
   const { id } = use(params);
   const [state, setState] = useState<PageState>({ phase: "loading" });
   const [hostToken, setHostToken] = useState<string | null>(null);
+  const turma = state.phase === "precall" && state.info.turma;
 
   useEffect(() => {
     // Token do anfitrião no fragmento (#k=...).
@@ -184,6 +200,29 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
     async (result: PreCallResult) => {
       const showError = (error: string) =>
         setState((prev) => (prev.phase === "precall" ? { ...prev, error } : prev));
+
+      if (turma) {
+        const key = turmaKeyFrom(window.location.hash);
+        if (!key) {
+          showError("O link está incompleto. Copie de novo o link inteiro que o professor enviou.");
+          return;
+        }
+        const res = await fetch(`/api/rooms/${id}/turma`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            name: result.name,
+            ...(hostToken ? { token: hostToken } : result.password ? { password: result.password } : {}),
+          }),
+        }).catch(() => null);
+        const data = (await res?.json().catch(() => null)) as (TurmaSession & { error?: string }) | null;
+        if (!res?.ok || !data?.token) {
+          showError(data?.error ?? "Não foi possível entrar. Tente de novo.");
+          return;
+        }
+        setState({ phase: "turma", session: data, profile: result, key });
+        return;
+      }
 
       // Os servidores de retransmissão só são entregues a quem tem token da sala.
       const enter = async (role: "host" | "guest", token: string) => {
@@ -243,7 +282,7 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
       }
       await enter("guest", data.guestToken);
     },
-    [hostToken, id],
+    [hostToken, id, turma],
   );
 
   if (state.phase === "loading") {
@@ -261,13 +300,27 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
       />
     );
   }
+  if (state.phase === "turma-end") return <EndCard title={state.title} body={state.body} />;
+  if (state.phase === "turma") {
+    return (
+      <TurmaScreen
+        roomId={id}
+        hostToken={hostToken}
+        session={state.session}
+        profile={state.profile}
+        encryptionKey={state.key}
+        onEnd={(title, body) => setState({ phase: "turma-end", title, body })}
+      />
+    );
+  }
   if (state.phase === "precall") {
     // Anfitrião entra sem senha (o token dele já autoriza); convidado segue as regras.
     return (
       <main className="flex min-h-dvh items-center justify-center p-4">
         <PreCall
           requiresPassword={state.info.requiresPassword && !hostToken}
-          relayAvailable={state.relayAvailable}
+          relayAvailable={state.relayAvailable && !turma}
+          turma={turma}
           errorMessage={state.error}
           onJoin={(r) => void handleJoin(r)}
         />

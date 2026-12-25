@@ -11,6 +11,9 @@ interface CreatedRoom {
   roomId: string;
   hostToken: string;
   requiresPassword: boolean;
+  turma: boolean;
+  /** Chave da aula: nasce neste navegador e só existe nos links. */
+  key: string;
 }
 
 const SESSION_KEY = "meet-operator-session";
@@ -21,6 +24,7 @@ export default function PanelPage() {
   const [password, setPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [roomPassword, setRoomPassword] = useState("");
+  const [turma, setTurma] = useState(false);
   const [created, setCreated] = useState<CreatedRoom | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -96,9 +100,7 @@ export default function PanelPage() {
       const res = await fetch("/api/rooms", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(
-          roomPassword ? { token: session, roomPassword } : { token: session },
-        ),
+        body: JSON.stringify({ token: session, turma, ...(roomPassword ? { roomPassword } : {}) }),
       });
       const data = (await res.json().catch(() => null)) as
         | (CreatedRoom & { error?: string })
@@ -118,17 +120,20 @@ export default function PanelPage() {
         setMessage(data?.error ?? "Não foi possível criar a reunião.");
         return;
       }
-      setCreated(data);
+      const bytes = crypto.getRandomValues(new Uint8Array(32));
+      setCreated({ ...data, key: Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("") });
       setRoomPassword("");
     } finally {
       setBusy(false);
     }
-  }, [session, roomPassword]);
+  }, [session, roomPassword, turma]);
 
   const origin = typeof window !== "undefined" ? window.location.origin : "";
   // Link do anfitrião: token no fragmento (#k=) — não vai para logs de servidor.
-  const hostLink = created ? `${origin}/sala/${created.roomId}#k=${created.hostToken}` : "";
-  const guestLink = created ? `${origin}/sala/${created.roomId}` : "";
+  const hostLink = created ? `${origin}/sala/${created.roomId}#k=${created.hostToken}${created.turma ? `&s=${created.key}` : ""}` : "";
+  const guestLink = created
+    ? `${origin}/sala/${created.roomId}${created.turma ? `#s=${created.key}` : ""}`
+    : "";
 
   function copy(text: string, which: "host" | "guest") {
     void navigator.clipboard.writeText(text).then(() => {
@@ -217,6 +222,19 @@ export default function PanelPage() {
           <>
             <div className="space-y-4 rounded-2xl border border-[color:var(--color-line)] bg-[color:var(--color-panel)] p-6">
               <h2 className="text-xl font-semibold">Nova reunião</h2>
+              <div className="flex gap-2">
+                {[false, true].map((t) => (
+                  <button
+                    key={String(t)}
+                    type="button"
+                    aria-pressed={turma === t}
+                    onClick={() => setTurma(t)}
+                    className={`flex-1 rounded-lg border px-3 py-2 text-sm font-medium transition ${turma === t ? "border-[color:var(--color-brand)] bg-[color:var(--color-brand-soft)]" : "border-[color:var(--color-line)] text-[color:var(--color-ink-dim)]"}`}
+                  >
+                    {t ? "🎓 Turma" : "👥 Conversa a dois"}
+                  </button>
+                ))}
+              </div>
               <input
                 type="text"
                 value={roomPassword}
@@ -236,7 +254,9 @@ export default function PanelPage() {
               {created && (
                 <div className="space-y-3 border-t border-[color:var(--color-line)] pt-4 text-sm">
                   <div className="space-y-1">
-                    <p className="font-semibold">Seu link (entre por ele):</p>
+                    <p className="font-semibold">
+                      {created.turma ? "Link do professor (serve para dois professores):" : "Seu link (entre por ele):"}
+                    </p>
                     <div className="flex gap-2">
                       <input readOnly value={hostLink} className={`${inputClass} text-xs`} />
                       <button
@@ -249,7 +269,9 @@ export default function PanelPage() {
                     </div>
                   </div>
                   <div className="space-y-1">
-                    <p className="font-semibold">Link do convidado (envie a ele):</p>
+                    <p className="font-semibold">
+                      {created.turma ? "Link dos alunos (envie inteiro, sem cortar):" : "Link do convidado (envie a ele):"}
+                    </p>
                     <div className="flex gap-2">
                       <input readOnly value={guestLink} className={`${inputClass} text-xs`} />
                       <button
@@ -263,12 +285,13 @@ export default function PanelPage() {
                   </div>
                   {created.requiresPassword && (
                     <p className="text-[color:var(--color-ink-dim)]">
-                      Lembre de avisar a senha da sala ao convidado — por outro canal.
+                      Lembre de avisar a senha da sala {created.turma ? "aos alunos" : "ao convidado"} — por outro canal.
                     </p>
                   )}
                   <p className="text-[color:var(--color-ink-dim)]">
-                    O link vale para uma conversa: quando ela termina, ele deixa de
-                    funcionar. Se o convidado não entrar em 1 hora, também.
+                    {created.turma
+                      ? "Os links valem para uma aula: quando você encerra, eles deixam de funcionar. Se ninguém entrar em 1 hora, também."
+                      : "O link vale para uma conversa: quando ela termina, ele deixa de funcionar. Se o convidado não entrar em 1 hora, também."}
                   </p>
                 </div>
               )}

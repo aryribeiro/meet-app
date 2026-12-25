@@ -27,11 +27,14 @@ export function PreCall({
   requiresPassword,
   relayAvailable,
   errorMessage,
+  turma = false,
   onJoin,
 }: {
   requiresPassword: boolean;
   relayAvailable: boolean;
   errorMessage: string | null;
+  /** Modo turma: todos com a câmera aberta, sem foto e sem conexão direta. */
+  turma?: boolean;
   onJoin: (result: PreCallResult) => void;
 }) {
   const [name, setName] = useState("");
@@ -152,7 +155,7 @@ export function PreCall({
       {withVideo && stream && <MirrorToggle checked={mirror} onChange={setMirror} />}
       {mediaError && <p className="text-sm text-[color:var(--color-danger)]">{mediaError}</p>}
 
-      <div className="flex gap-2">
+      {!turma && <div className="flex gap-2">
         <button
           type="button"
           onClick={() => setWithVideo(true)}
@@ -167,7 +170,7 @@ export function PreCall({
         >
           🎙️ Só voz
         </button>
-      </div>
+      </div>}
 
       {(devices.mics.length > 1 || (withVideo && devices.cams.length > 1)) && (
         <DevicePicker
@@ -188,12 +191,12 @@ export function PreCall({
             value={name}
             onChange={(e) => setName(e.target.value)}
             maxLength={40}
-            placeholder="Como o outro vai te ver"
+            placeholder={turma ? "Como a turma vai te ver" : "Como o outro vai te ver"}
             className="w-full rounded-lg border border-[color:var(--color-line)] bg-[color:var(--color-panel-2)] px-4 py-3 outline-none transition focus:border-[color:var(--color-brand)]"
           />
         </label>
 
-        <label className="block space-y-1">
+        {!turma && <label className="block space-y-1">
           <span className="text-sm text-[color:var(--color-ink-dim)]">
             Foto (aparece se seu vídeo cair) — opcional
           </span>
@@ -209,7 +212,7 @@ export function PreCall({
           <span className="block text-xs text-[color:var(--color-ink-dim)]">
             Sua foto vai direto para o outro participante — nunca para nossos servidores.
           </span>
-        </label>
+        </label>}
 
         {requiresPassword && (
           <label className="block space-y-1">
@@ -257,7 +260,7 @@ export function PreCall({
         }}
         className="w-full rounded-lg bg-[color:var(--color-brand)] py-3 text-lg font-semibold text-white transition hover:brightness-110 disabled:opacity-40"
       >
-        {joining ? "Entrando…" : "Entrar na conversa"}
+        {joining ? "Entrando…" : turma ? "Entrar na aula" : "Entrar na conversa"}
       </button>
     </div>
   );

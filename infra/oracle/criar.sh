@@ -64,6 +64,9 @@ ENTRADA=$(jq -nc --arg ip "$MEU_IP/32" --argjson a $PORTAS_MIN --argjson b $PORT
     r("6"; "0.0.0.0/0"; 3478; 3478), r("17"; "0.0.0.0/0"; 3478; 3478),
     r("6"; "0.0.0.0/0"; 443; 443),   r("17"; "0.0.0.0/0"; 443; 443),
     r("17"; "0.0.0.0/0"; $a; $b),
+    # Modo turma (instalar-livekit.sh): certificado, entrada e mídia.
+    r("6"; "0.0.0.0/0"; 80; 80), r("6"; "0.0.0.0/0"; 8443; 8443),
+    r("6"; "0.0.0.0/0"; 7881; 7881), r("17"; "0.0.0.0/0"; 7882; 7882),
     {protocol: "1", source: "0.0.0.0/0", isStateless: false, icmpOptions: {type: 3, code: 4}} ]')
 o network security-list update --security-list-id "$REGRAS" --force \
   --ingress-security-rules "$ENTRADA" > /dev/null

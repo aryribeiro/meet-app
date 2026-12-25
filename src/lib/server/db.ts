@@ -73,6 +73,11 @@ export function ensureSchema(): Promise<void> {
         )`,
         `CREATE INDEX IF NOT EXISTS idx_signals_room ON signals(room_id, seq)`,
         // Tentativas de login do painel ainda não confirmadas (endereço só como hash).
+        // Salas do modo turma. O que não está aqui é conversa a dois.
+        `CREATE TABLE IF NOT EXISTS classes (
+          room_id TEXT PRIMARY KEY,
+          mics_locked INTEGER NOT NULL DEFAULT 0
+        )`,
         `CREATE TABLE IF NOT EXISTS login_attempts (ip_hash TEXT NOT NULL, at INTEGER NOT NULL)`,
       ],
       "write",
@@ -153,6 +158,7 @@ export async function lazyCleanup(): Promise<void> {
         sql: `DELETE FROM rooms WHERE status = 'ended' OR expires_at < ? OR created_at < ?`,
         args: [now, now - ROOM_MAX_LIFE_MS],
       },
+      { sql: `DELETE FROM classes WHERE room_id NOT IN (SELECT id FROM rooms)`, args: [] },
       { sql: `DELETE FROM operator_sessions WHERE expires_at < ?`, args: [now] },
       { sql: `DELETE FROM login_attempts WHERE at < ?`, args: [now - LOGIN_WINDOW_MS] },
     ],

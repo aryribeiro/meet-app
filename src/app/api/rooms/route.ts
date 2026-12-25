@@ -8,6 +8,7 @@ import {
   readBody,
   unauthorized,
 } from "@/lib/server/http";
+import { turmaServer } from "@/lib/server/turma";
 import { ROOM_WAIT_MS } from "@/lib/shared/constants";
 
 export const runtime = "nodejs";
@@ -34,6 +35,9 @@ export async function POST(req: Request): Promise<Response> {
     return badRequest("A senha da sala precisa ter pelo menos 4 caracteres.");
   }
 
+  const turma = body["turma"] === true;
+  if (turma && !turmaServer()) return json({ error: "O servidor de turmas não está configurado." }, 503);
+
   let passwordHash: string | null = null;
   let passwordSalt: string | null = null;
   if (typeof roomPassword === "string" && roomPassword.length >= 4) {
@@ -45,13 +49,17 @@ export async function POST(req: Request): Promise<Response> {
   const id = roomId();
   const hostToken = randomToken();
   const now = Date.now();
-  await db().execute({
+  const room = {
     sql: `INSERT INTO rooms
             (id, password_hash, password_salt, host_token, guest_token, status,
              created_at, last_activity, expires_at)
           VALUES (?, ?, ?, ?, NULL, 'open', ?, ?, ?)`,
     args: [id, passwordHash, passwordSalt, hostToken, now, now, now + ROOM_WAIT_MS],
-  });
+  };
+  await db().batch(
+    turma ? [room, { sql: "INSERT INTO classes (room_id) VALUES (?)", args: [id] }] : [room],
+    "write",
+  );
 
-  return json({ roomId: id, hostToken, requiresPassword: passwordHash !== null });
+  return json({ roomId: id, hostToken, requiresPassword: passwordHash !== null, turma });
 }

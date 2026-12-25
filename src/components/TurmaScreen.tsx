@@ -1,0 +1,421 @@
+"use client";
+
+// Tela da aula: quem ensina (ou a tela apresentada) em destaque, a turma em miniaturas.
+// Miniatura nunca é ampliada além do que chega: é a ampliação que quadricula.
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import type { Track } from "livekit-client";
+import type { PreCallResult } from "@/components/PreCall";
+import type { TurmaSession } from "@/app/sala/[id]/page";
+import { MicIcon } from "@/components/MicIcon";
+import { useMirrorPreference } from "@/lib/client/mirror";
+import { useTurma, type TurmaMessage, type TurmaPerson } from "@/lib/client/useTurma";
+import { CHAT_MAX_CHARS } from "@/lib/shared/constants";
+
+function Video({ track, contain = false, mirror = false }: { track: Track; contain?: boolean; mirror?: boolean }) {
+  const ref = useRef<HTMLVideoElement | null>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    track.attach(el);
+    return () => void track.detach(el);
+  }, [track]);
+  return (
+    <video
+      ref={ref}
+      autoPlay
+      playsInline
+      muted
+      className={`${mirror ? "mirror " : ""}h-full w-full ${contain ? "object-contain" : "object-cover"}`}
+    />
+  );
+}
+
+function PersonTile({
+  p,
+  mirror,
+  big = false,
+  actions,
+}: {
+  p: TurmaPerson;
+  mirror: boolean;
+  big?: boolean;
+  actions?: ReactNode;
+}) {
+  return (
+    <div
+      data-turma-tile={p.id}
+      data-professor={p.professor ? "1" : undefined}
+      className={`group relative isolate aspect-video w-full overflow-hidden rounded-lg bg-[color:var(--color-panel-2)] ring-2 ${
+        p.handAt ? "ring-[color:var(--color-warn)]" : p.speaking ? "ring-[color:var(--color-ok)]" : "ring-transparent"
+      }`}
+    >
+      {p.camera ? (
+        <Video track={p.camera} mirror={p.me && mirror} />
+      ) : (
+        <div className="flex h-full items-center justify-center text-2xl font-bold text-[color:var(--color-ink-dim)]">
+          {p.name.slice(0, 1).toUpperCase()}
+        </div>
+      )}
+      <div
+        className={`absolute inset-x-0 bottom-0 flex items-center gap-1 bg-black/60 px-2 ${big ? "py-1 text-sm" : "py-0.5 text-xs"}`}
+      >
+        <span className="min-w-0 truncate">
+          {p.name}
+          {p.me ? " (você)" : ""}
+        </span>
+        <span className="ml-auto shrink-0" title={p.micOn ? "Microfone aberto" : "Microfone desligado"}>
+          <MicIcon off={!p.micOn} />
+        </span>
+      </div>
+      {p.handAt > 0 && (
+        <span className="absolute left-1 top-1 rounded bg-black/70 px-1.5 text-lg" title="Mão levantada">
+          ✋
+        </span>
+      )}
+      {actions}
+    </div>
+  );
+}
+
+function RoundButton({
+  on = true,
+  danger = false,
+  disabled = false,
+  title,
+  onClick,
+  children,
+}: {
+  on?: boolean;
+  danger?: boolean;
+  disabled?: boolean;
+  title: string;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      title={title}
+      aria-label={title}
+      disabled={disabled}
+      onClick={onClick}
+      className={`flex h-12 w-12 items-center justify-center rounded-full text-xl transition disabled:opacity-40 ${
+        danger
+          ? "bg-[color:var(--color-danger)] text-white hover:brightness-110"
+          : on
+            ? "bg-[color:var(--color-panel-2)] hover:bg-[color:var(--color-line)]"
+            : "bg-[color:var(--color-danger)]/80 text-white hover:brightness-110"
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
+function Chat({ messages, onSend }: { messages: TurmaMessage[]; onSend: (text: string) => boolean }) {
+  const [draft, setDraft] = useState("");
+  const list = useRef<HTMLUListElement | null>(null);
+  const atEnd = useRef(true);
+  useEffect(() => {
+    if (list.current && atEnd.current) list.current.scrollTop = list.current.scrollHeight;
+  }, [messages]);
+  return (
+    <section
+      aria-label="Mensagens da turma"
+      className="flex h-64 w-full flex-col rounded-xl border border-[color:var(--color-line)] bg-[color:var(--color-panel)]"
+    >
+      <ul
+        ref={list}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+        }}
+        className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-4 py-3 text-sm"
+      >
+        {messages.length === 0 && (
+          <li className="m-auto text-[color:var(--color-ink-dim)]">Todos da aula leem as mensagens. Nada fica guardado.</li>
+        )}
+        {messages.map((m) => (
+          <li key={m.id} data-turma-msg className="break-words">
+            <strong className={m.mine ? "text-[color:var(--color-brand)]" : ""}>{m.from}:</strong>{" "}
+            <span className="whitespace-pre-wrap">{m.text}</span>
+          </li>
+        ))}
+      </ul>
+      <form
+        className="flex gap-2 border-t border-[color:var(--color-line)] p-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (onSend(draft)) setDraft("");
+        }}
+      >
+        <input
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          maxLength={CHAT_MAX_CHARS}
+          aria-label="Mensagem para a turma"
+          placeholder="Escreva para a turma"
+          className="min-w-0 flex-1 rounded-lg border border-[color:var(--color-line)] bg-[color:var(--color-panel-2)] px-3 py-2 text-sm outline-none focus:border-[color:var(--color-brand)]"
+        />
+        <button
+          type="submit"
+          disabled={!draft.trim()}
+          className="rounded-lg bg-[color:var(--color-brand)] px-4 text-sm font-semibold text-white disabled:opacity-50"
+        >
+          Enviar
+        </button>
+      </form>
+    </section>
+  );
+}
+
+export function TurmaScreen({
+  roomId,
+  hostToken,
+  session,
+  profile,
+  encryptionKey,
+  onEnd,
+}: {
+  roomId: string;
+  hostToken: string | null;
+  session: TurmaSession;
+  profile: PreCallResult;
+  encryptionKey: string;
+  onEnd: (title: string, body: string) => void;
+}) {
+  const professor = session.role === "professor";
+  const turma = useTurma({ ...session, professor, encryptionKey, stream: profile.stream, onEnd });
+  const { people, micsLocked, notice, setNotice } = turma;
+  const [mirror] = useMirrorPreference();
+  const [showClass, setShowClass] = useState(true);
+  const [showChat, setShowChat] = useState(false);
+  const [read, setRead] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  const me = people.find((p) => p.me);
+  const professors = people.filter((p) => p.professor);
+  // Quem levantou a mão primeiro vem primeiro; o resto fica na ordem de chegada, parado.
+  const students = useMemo(
+    () =>
+      people
+        .filter((p) => !p.professor)
+        .sort((a, b) => (a.handAt || Infinity) - (b.handAt || Infinity) || 0),
+    [people],
+  );
+  const hands = students.filter((p) => p.handAt).length;
+  const presenter = people.find((p) => p.screen);
+  const canOpenMic = professor || Boolean(me?.micAllowed);
+  const canPresent = professor && typeof navigator.mediaDevices.getDisplayMedia === "function";
+
+  useEffect(() => {
+    if (showChat) setRead(turma.messages.length);
+  }, [showChat, turma.messages.length]);
+  const unread = turma.messages.length - read;
+
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(null), 8000);
+    return () => clearTimeout(t);
+  }, [notice, setNotice]);
+
+  async function control(acao: "travar" | "liberar" | "remover", alvo?: string) {
+    setBusy(true);
+    const res = await fetch(`/api/rooms/${roomId}/turma/controle`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: hostToken, acao, ...(alvo ? { alvo } : {}) }),
+    }).catch(() => null);
+    if (!res?.ok) setNotice("Não funcionou. Tente de novo.");
+    setBusy(false);
+  }
+
+  async function leave() {
+    if (professor) {
+      if (!window.confirm("Encerrar a aula para todos?")) return;
+      const res = await fetch(`/api/rooms/${roomId}/end`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: hostToken }),
+      }).catch(() => null);
+      if (!res?.ok) {
+        setNotice("Não foi possível encerrar. Tente de novo.");
+        return;
+      }
+    }
+    for (const t of profile.stream.getTracks()) t.stop();
+    onEnd(
+      professor ? "Aula encerrada" : "Você saiu da aula",
+      professor ? "Os links desta aula deixaram de funcionar." : "Para voltar, abra o link de novo.",
+    );
+  }
+
+  const studentLink = `${typeof window === "undefined" ? "" : window.location.origin}/sala/${roomId}#s=${encryptionKey}`;
+
+  const moderation = (p: TurmaPerson) =>
+    professor && (
+      <div className="absolute right-1 top-1 flex gap-1 opacity-0 transition focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100">
+        <button
+          type="button"
+          disabled={busy}
+          title={p.micAllowed ? `Cortar o microfone de ${p.name}` : `Deixar ${p.name} falar`}
+          aria-label={p.micAllowed ? `Cortar o microfone de ${p.name}` : `Deixar ${p.name} falar`}
+          onClick={() => void control(p.micAllowed ? "travar" : "liberar", p.id)}
+          className="rounded bg-black/70 px-1.5 py-0.5 text-sm hover:bg-black"
+        >
+          <MicIcon off={p.micAllowed} />
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          title={`Tirar ${p.name} da aula`}
+          aria-label={`Tirar ${p.name} da aula`}
+          onClick={() => window.confirm(`Tirar ${p.name} da aula?`) && void control("remover", p.id)}
+          className="rounded bg-black/70 px-1.5 py-0.5 text-sm hover:bg-black"
+        >
+          ✕
+        </button>
+      </div>
+    );
+
+  return (
+    <main data-turma-state={turma.state} className="mx-auto flex min-h-dvh w-full max-w-[1600px] flex-col gap-3 p-3">
+      <header className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+        <h1 className="text-xl font-bold">🎓 Aula</h1>
+        <span data-turma-count={people.length} className="text-[color:var(--color-ink-dim)]">
+          {students.length} {students.length === 1 ? "aluno" : "alunos"}
+          {hands > 0 && ` · ✋ ${hands}`}
+        </span>
+        {turma.state !== "connected" && (
+          <span className="text-[color:var(--color-warn)]">{turma.state === "connecting" ? "Entrando…" : "Reconectando…"}</span>
+        )}
+        <span className="ml-auto text-[color:var(--color-ok)]" title="Voz, imagem, tela e mensagens saem cifradas do seu aparelho">
+          🔒 Protegida de ponta a ponta
+        </span>
+        {professor && (
+          <button
+            type="button"
+            onClick={() =>
+              void navigator.clipboard.writeText(studentLink).then(() => {
+                setCopied(true);
+                setTimeout(() => setCopied(false), 2000);
+              })
+            }
+            className="rounded-lg border border-[color:var(--color-line)] px-3 py-1 hover:bg-[color:var(--color-panel-2)]"
+          >
+            {copied ? "Copiado!" : "Copiar link dos alunos"}
+          </button>
+        )}
+      </header>
+
+      {notice && (
+        <p role="status" className="rounded-lg bg-[color:var(--color-panel)] px-4 py-2 text-sm text-[color:var(--color-warn)]">
+          {notice}
+        </p>
+      )}
+      {!professor && micsLocked && (
+        <p role="status" data-turma-locked className="rounded-lg bg-[color:var(--color-panel)] px-4 py-2 text-sm">
+          {me?.micAllowed
+            ? "O professor liberou o seu microfone: pode falar."
+            : "O professor desligou os microfones. Levante a mão ✋ para falar."}
+        </p>
+      )}
+
+      <section aria-label="Palco" className="flex justify-center gap-3 max-sm:flex-col">
+        {presenter?.screen ? (
+          <>
+            <div
+              data-turma-screen
+              className="relative aspect-video w-full max-w-[calc((100vh-19rem)*16/9)] overflow-hidden rounded-xl bg-black ring-1 ring-[color:var(--color-brand)] max-sm:max-w-none"
+            >
+              <Video track={presenter.screen} contain />
+              <span className="absolute bottom-2 left-2 rounded-lg bg-black/60 px-3 py-1 text-sm">🖥️ {presenter.name}</span>
+            </div>
+            <div className="flex w-56 shrink-0 flex-col gap-3 max-sm:w-full max-sm:flex-row">
+              {professors.map((p) => (
+                <PersonTile key={p.id} p={p} mirror={mirror} />
+              ))}
+            </div>
+          </>
+        ) : professors.length > 0 ? (
+          professors.map((p) => (
+            <div key={p.id} className="w-full max-w-[calc((100vh-19rem)*16/9)] max-sm:max-w-none">
+              <PersonTile p={p} mirror={mirror} big />
+            </div>
+          ))
+        ) : (
+          <p className="rounded-xl border border-dashed border-[color:var(--color-line)] px-10 py-16 text-[color:var(--color-ink-dim)]">
+            {turma.state === "connecting" ? "Entrando na aula…" : "Aguardando o professor…"}
+          </p>
+        )}
+      </section>
+
+      <nav aria-label="Controles" className="flex flex-wrap items-center justify-center gap-2">
+        <RoundButton
+          on={Boolean(me?.micOn)}
+          disabled={!canOpenMic || turma.state !== "connected"}
+          title={!canOpenMic ? "O professor desligou os microfones" : me?.micOn ? "Desligar meu microfone" : "Abrir meu microfone"}
+          onClick={() => void turma.toggleMic()}
+        >
+          <MicIcon off={!me?.micOn} />
+        </RoundButton>
+        {!professor && (
+          <RoundButton title={me?.handAt ? "Abaixar a mão" : "Levantar a mão"} onClick={() => void turma.toggleHand()}>
+            {me?.handAt ? "👇" : "✋"}
+          </RoundButton>
+        )}
+        {canPresent && (
+          <RoundButton
+            title={me?.screen ? "Parar de apresentar" : "Apresentar minha tela"}
+            disabled={turma.state !== "connected" || Boolean(presenter && !presenter.me)}
+            onClick={() => void (me?.screen ? turma.stopScreen() : turma.startScreen())}
+          >
+            {me?.screen ? "⏹️" : "🖥️"}
+          </RoundButton>
+        )}
+        <RoundButton title={showChat ? "Esconder mensagens" : "Mostrar mensagens"} onClick={() => setShowChat(!showChat)}>
+          <span className="relative">
+            💬
+            {!showChat && unread > 0 && (
+              <span className="absolute -right-3 -top-2 rounded-full bg-[color:var(--color-brand)] px-1.5 text-xs">{unread}</span>
+            )}
+          </span>
+        </RoundButton>
+        <button
+          type="button"
+          onClick={() => setShowClass(!showClass)}
+          className="h-12 rounded-full bg-[color:var(--color-panel-2)] px-4 text-sm hover:bg-[color:var(--color-line)]"
+        >
+          {showClass ? "Esconder a turma" : "Mostrar a turma"}
+        </button>
+        {professor && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void control(micsLocked ? "liberar" : "travar")}
+            className={`h-12 rounded-full px-4 text-sm disabled:opacity-50 ${micsLocked ? "bg-[color:var(--color-danger)]/80 text-white" : "bg-[color:var(--color-panel-2)] hover:bg-[color:var(--color-line)]"}`}
+          >
+            {micsLocked ? "Liberar microfones" : "Mutar todos"}
+          </button>
+        )}
+        <RoundButton danger title={professor ? "Encerrar a aula" : "Sair da aula"} onClick={() => void leave()}>
+          📞
+        </RoundButton>
+      </nav>
+
+      {showChat && <Chat messages={turma.messages} onSend={turma.sendMessage} />}
+
+      {showClass && (
+        <section
+          aria-label="Turma"
+          className="grid grid-cols-[repeat(auto-fill,minmax(min(30%,150px),1fr))] gap-2 [&>*]:max-w-[320px]"
+        >
+          {students.map((p) => (
+            <PersonTile key={p.id} p={p} mirror={mirror} actions={moderation(p)} />
+          ))}
+        </section>
+      )}
+    </main>
+  );
+}

@@ -1,0 +1,318 @@
+"use client";
+
+// Ligação do navegador com a turma. Tudo que sai daqui (voz, imagem, tela e mensagens)
+// é cifrado com a chave do link antes de chegar ao servidor de mídia.
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  ConnectionState,
+  DisconnectReason,
+  ExternalE2EEKeyProvider,
+  Room,
+  RoomEvent,
+  Track,
+  VideoPreset,
+  isE2EESupported,
+  type LocalTrackPublication,
+  type Participant,
+  type RemoteTrack,
+} from "livekit-client";
+import { captureScreen } from "@/lib/client/media";
+import { newChatId, parseChatPayload, sanitizeChatText } from "@/lib/shared/chat";
+import {
+  TURMA_PROFESSOR,
+  TURMA_SCREEN,
+  TURMA_STUDENT,
+  TURMA_TEACHER,
+  TURMA_THUMB,
+} from "@/lib/shared/turma";
+
+export interface TurmaPerson {
+  id: string;
+  name: string;
+  professor: boolean;
+  me: boolean;
+  camera: Track | null;
+  screen: Track | null;
+  micOn: boolean;
+  /** O servidor permite que ele abra o microfone. */
+  micAllowed: boolean;
+  speaking: boolean;
+  /** Quando levantou a mão (0 = não levantou): a fila respeita a ordem. */
+  handAt: number;
+}
+
+export interface TurmaMessage {
+  id: string;
+  from: string;
+  mine: boolean;
+  text: string;
+  at: number;
+}
+
+export interface TurmaOptions {
+  url: string;
+  token: string;
+  professor: boolean;
+  micsLocked: boolean;
+  encryptionKey: string;
+  stream: MediaStream;
+  onEnd: (title: string, body: string) => void;
+}
+
+const CHAT_TOPIC = "chat";
+const CHAT_KEEP = 300;
+const preset = (p: { width: number; height: number; bitrate: number; fps: number }) =>
+  new VideoPreset(p.width, p.height, p.bitrate, p.fps);
+
+function person(p: Participant, room: Room): TurmaPerson {
+  const mic = p.getTrackPublication(Track.Source.Microphone);
+  const camera = p.getTrackPublication(Track.Source.Camera);
+  const sources = p.permissions?.canPublishSources ?? [];
+  return {
+    id: p.identity,
+    name: p.name || "Sem nome",
+    professor: p.identity.startsWith(TURMA_PROFESSOR),
+    me: p === room.localParticipant,
+    camera: camera && !camera.isMuted ? (camera.track ?? null) : null,
+    screen: p.getTrackPublication(Track.Source.ScreenShare)?.track ?? null,
+    micOn: Boolean(mic && !mic.isMuted),
+    // Lista vazia = sem restrição. 2 = microfone no protocolo do servidor.
+    micAllowed: sources.length === 0 || sources.includes(2),
+    speaking: p.isSpeaking,
+    handAt: Number(p.attributes["mao"]) || 0,
+  };
+}
+
+export function useTurma(opts: TurmaOptions) {
+  const { url, token, professor, encryptionKey, stream } = opts;
+  const roomRef = useRef<Room | null>(null);
+  const [people, setPeople] = useState<TurmaPerson[]>([]);
+  const [state, setState] = useState<"connecting" | "connected" | "reconnecting">("connecting");
+  const [micsLocked, setMicsLocked] = useState(opts.micsLocked);
+  const [messages, setMessages] = useState<TurmaMessage[]>([]);
+  const [notice, setNotice] = useState<string | null>(null);
+  const onEndRef = useRef(opts.onEnd);
+  onEndRef.current = opts.onEnd;
+
+  useEffect(() => {
+    const stopAll = () => {
+      for (const t of stream.getTracks()) t.stop();
+    };
+    if (!isE2EESupported()) {
+      stopAll();
+      onEndRef.current(
+        "Este navegador não serve para a aula",
+        "Ele não consegue proteger a aula de ponta a ponta. Abra o link no Chrome, Edge, Firefox ou Safari atualizado.",
+      );
+      return;
+    }
+    let left = false;
+    const keyProvider = new ExternalE2EEKeyProvider();
+    const worker = new Worker(new URL("livekit-client/e2ee-worker", import.meta.url));
+    const room = new Room({
+      // O servidor manda só o que está na tela, no tamanho em que aparece.
+      adaptiveStream: true,
+      // Camada que ninguém está vendo deixa de ser enviada.
+      dynacast: true,
+      stopLocalTrackOnUnpublish: false,
+      encryption: { keyProvider, worker },
+    });
+    roomRef.current = room;
+
+    // Muitos eventos por segundo com a turma cheia: uma atualização de tela a cada 150 ms basta.
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const refresh = () => {
+      timer ??= setTimeout(() => {
+        timer = null;
+        if (!left) setPeople([room.localParticipant, ...room.remoteParticipants.values()].map((p) => person(p, room)));
+      }, 150);
+    };
+    const audio = (track: RemoteTrack, on: boolean) => {
+      if (track.kind !== Track.Kind.Audio) return;
+      if (on) document.body.appendChild(track.attach()).setAttribute("data-turma-audio", "1");
+      else for (const el of track.detach()) el.remove();
+    };
+    for (const e of [
+      RoomEvent.ParticipantConnected,
+      RoomEvent.ParticipantDisconnected,
+      RoomEvent.TrackPublished,
+      RoomEvent.TrackUnpublished,
+      RoomEvent.TrackMuted,
+      RoomEvent.TrackUnmuted,
+      RoomEvent.LocalTrackPublished,
+      RoomEvent.LocalTrackUnpublished,
+      RoomEvent.ActiveSpeakersChanged,
+      RoomEvent.ParticipantAttributesChanged,
+      RoomEvent.ParticipantPermissionsChanged,
+    ] as const) {
+      room.on(e, refresh);
+    }
+    room
+      .on(RoomEvent.TrackSubscribed, (track) => {
+        audio(track, true);
+        refresh();
+      })
+      .on(RoomEvent.TrackUnsubscribed, (track) => {
+        audio(track, false);
+        refresh();
+      })
+      .on(RoomEvent.RoomMetadataChanged, (raw) => {
+        try {
+          setMicsLocked((JSON.parse(raw) as { micsLocked?: boolean }).micsLocked === true);
+        } catch {
+          // metadado vazio
+        }
+      })
+      .on(RoomEvent.DataReceived, (bytes, from, _kind, topic) => {
+        if (topic !== CHAT_TOPIC || !from) return;
+        try {
+          const msg = parseChatPayload(JSON.parse(new TextDecoder().decode(bytes)));
+          if (!msg) return;
+          const item = { id: `${from.identity}:${msg.id}`, from: from.name || "Sem nome", mine: false, text: msg.text, at: Date.now() };
+          setMessages((prev) => [...prev, item].slice(-CHAT_KEEP));
+        } catch {
+          // mensagem inválida: ignorada
+        }
+      })
+      .on(RoomEvent.EncryptionError, () =>
+        setNotice("Alguém entrou com um link incompleto: a imagem dessa pessoa não abre. Reenvie o link inteiro."),
+      )
+      .on(RoomEvent.ConnectionStateChanged, (s) =>
+        setState(
+          s === ConnectionState.Connected ? "connected" : s === ConnectionState.Connecting ? "connecting" : "reconnecting",
+        ),
+      )
+      .on(RoomEvent.Disconnected, (reason) => {
+        if (left) return;
+        stopAll();
+        if (reason === DisconnectReason.ROOM_DELETED) {
+          onEndRef.current("Aula encerrada", "O link desta aula deixou de funcionar. Até a próxima!");
+        } else if (reason === DisconnectReason.PARTICIPANT_REMOVED) {
+          onEndRef.current("Você saiu da aula", "O professor tirou você desta aula.");
+        } else {
+          onEndRef.current("A conexão com a aula caiu", "Verifique sua internet e abra o link de novo para voltar.");
+        }
+      });
+
+    void (async () => {
+      try {
+        await keyProvider.setKey(encryptionKey);
+        await room.setE2EEEnabled(true);
+        await room.connect(url, token);
+        if (left) return;
+        refresh();
+        const camera = stream.getVideoTracks()[0];
+        if (camera) {
+          const size = professor ? TURMA_TEACHER : TURMA_STUDENT;
+          await camera
+            .applyConstraints({ width: { ideal: size.width }, height: { ideal: size.height }, frameRate: { ideal: size.fps } })
+            .catch(() => undefined);
+          await room.localParticipant.publishTrack(camera, {
+            source: Track.Source.Camera,
+            videoCodec: "vp8",
+            simulcast: true,
+            videoEncoding: preset(size).encoding,
+            videoSimulcastLayers: professor ? [preset(TURMA_THUMB), preset(TURMA_STUDENT)] : [preset(TURMA_THUMB)],
+          });
+        }
+        // O aluno entra calado; quem dá aula já entra falando.
+        if (professor) await publishMic(room, stream);
+      } catch {
+        if (left) return;
+        left = true;
+        stopAll();
+        void room.disconnect();
+        onEndRef.current(
+          "Não conseguimos entrar na aula",
+          "O servidor da turma não respondeu, ou a aula está cheia. Abra o link de novo em alguns instantes.",
+        );
+      }
+    })();
+
+    return () => {
+      left = true;
+      if (timer) clearTimeout(timer);
+      void room.disconnect();
+      worker.terminate();
+      for (const el of document.querySelectorAll("[data-turma-audio]")) el.remove();
+    };
+  }, [url, token, professor, encryptionKey, stream]);
+
+  const toggleMic = useCallback(async () => {
+    const room = roomRef.current;
+    if (!room) return;
+    const pub = room.localParticipant.getTrackPublication(Track.Source.Microphone) as LocalTrackPublication | undefined;
+    try {
+      if (!pub) await publishMic(room, stream);
+      else if (pub.isMuted) await pub.unmute();
+      else await pub.mute();
+    } catch {
+      setNotice("O professor desligou os microfones. Levante a mão para falar.");
+    }
+  }, [stream]);
+
+  const toggleHand = useCallback(async () => {
+    const me = roomRef.current?.localParticipant;
+    if (me) await me.setAttributes({ mao: me.attributes["mao"] ? "" : String(Date.now()) }).catch(() => undefined);
+  }, []);
+
+  const stopScreen = useCallback(async () => {
+    const me = roomRef.current?.localParticipant;
+    for (const source of [Track.Source.ScreenShare, Track.Source.ScreenShareAudio]) {
+      const track = me?.getTrackPublication(source)?.track;
+      if (!me || !track) continue;
+      await me.unpublishTrack(track.mediaStreamTrack);
+      track.mediaStreamTrack.stop();
+    }
+  }, []);
+
+  const startScreen = useCallback(
+    async (given?: MediaStream) => {
+      const me = roomRef.current?.localParticipant;
+      if (!me) return;
+      const captured = given ?? (await captureScreen().catch(() => null));
+      const video = captured?.getVideoTracks()[0];
+      if (!captured || !video) return;
+      video.contentHint = "detail";
+      video.addEventListener("ended", () => void stopScreen());
+      await me.publishTrack(video, {
+        source: Track.Source.ScreenShare,
+        videoCodec: "vp9",
+        backupCodec: false,
+        simulcast: false,
+        scalabilityMode: "L1T3",
+        degradationPreference: "maintain-resolution",
+        screenShareEncoding: { maxBitrate: TURMA_SCREEN.bitrate, maxFramerate: TURMA_SCREEN.fps },
+      });
+      const sound = captured.getAudioTracks()[0];
+      if (sound) await me.publishTrack(sound, { source: Track.Source.ScreenShareAudio, dtx: false });
+    },
+    [stopScreen],
+  );
+
+  const sendMessage = useCallback((raw: string): boolean => {
+    const room = roomRef.current;
+    const text = sanitizeChatText(raw);
+    if (!room || !text) return false;
+    const msg = { id: newChatId(), text, at: Date.now() };
+    void room.localParticipant
+      .publishData(new TextEncoder().encode(JSON.stringify(msg)), { reliable: true, topic: CHAT_TOPIC })
+      .catch(() => setNotice("A mensagem não foi enviada. Tente de novo."));
+    setMessages((prev) => [...prev, { ...msg, from: "Você", mine: true }].slice(-CHAT_KEEP));
+    return true;
+  }, []);
+
+  // Gancho dos testes: tela de mentira e números reais do que chega.
+  useEffect(() => {
+    (window as unknown as Record<string, unknown>)["__turmaQA"] = { room: () => roomRef.current, startScreen, stopScreen };
+  }, [startScreen, stopScreen]);
+
+  return { people, state, micsLocked, messages, notice, setNotice, toggleMic, toggleHand, startScreen, stopScreen, sendMessage };
+}
+
+async function publishMic(room: Room, stream: MediaStream): Promise<void> {
+  const mic = stream.getAudioTracks()[0];
+  if (!mic) return;
+  mic.enabled = true;
+  await room.localParticipant.publishTrack(mic, { source: Track.Source.Microphone, dtx: true });
+}

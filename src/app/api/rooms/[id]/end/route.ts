@@ -1,5 +1,6 @@
 import { db } from "@/lib/server/db";
 import { authRoom, json, prepare, readBody, unauthorized } from "@/lib/server/http";
+import { closeTurma, turmaState } from "@/lib/server/turma";
 
 export const runtime = "nodejs";
 
@@ -17,6 +18,7 @@ export async function POST(
   const auth = await authRoom(id, body["token"]);
   if (!auth) return unauthorized();
 
+  const turma = await turmaState(id);
   const c = db();
   await c.batch(
     [
@@ -25,5 +27,6 @@ export async function POST(
     ],
     "write",
   );
+  if (turma) await closeTurma(id);
   return json({ ok: true });
 }

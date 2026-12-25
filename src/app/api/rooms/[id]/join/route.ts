@@ -47,7 +47,8 @@ export async function POST(
   const now = Date.now();
   const claim = await db().execute({
     sql: `UPDATE rooms SET guest_token = ?, expires_at = ?
-          WHERE id = ? AND guest_token IS NULL AND status = 'open' AND expires_at >= ?`,
+          WHERE id = ? AND guest_token IS NULL AND status = 'open' AND expires_at >= ?
+            AND id NOT IN (SELECT room_id FROM classes)`,
     args: [guestToken, now + ROOM_MAX_LIFE_MS, id, now],
   });
   if (claim.rowsAffected === 0) {

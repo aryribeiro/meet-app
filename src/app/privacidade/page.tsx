@@ -89,6 +89,35 @@ export default function PrivacyPage() {
           </ul>
         </section>
 
+        <section className="space-y-3">
+          <h2 className="text-xl font-semibold">🎓 Quando a reunião é uma turma</h2>
+          <p className="text-[color:var(--color-ink-dim)]">
+            Com muita gente, a conversa não vai direto de um aparelho ao outro: ela passa por um
+            servidor nosso, que distribui as imagens. Por isso, algumas coisas mudam.
+          </p>
+          <ul className="space-y-3 text-[color:var(--color-ink-dim)]">
+            <li>
+              <strong className="text-[color:var(--color-ink)]">Continua protegido:</strong> voz,
+              imagem, tela e mensagens saem do seu aparelho já embaralhadas com uma chave que só
+              existe no link da aula. O servidor repassa sem conseguir abrir.
+            </li>
+            <li>
+              <strong className="text-[color:var(--color-ink)]">O link é a chave:</strong> quem tiver
+              o link inteiro consegue entrar e assistir. Envie só para a turma e, se quiser, crie a
+              aula com senha.
+            </li>
+            <li>
+              <strong className="text-[color:var(--color-ink)]">O servidor vê:</strong> o nome que você
+              digitou, seu endereço de internet, a que horas entrou e saiu, e se abriu o microfone ou
+              levantou a mão. Isso serve para a aula funcionar e não fica guardado depois dela.
+            </li>
+            <li>
+              <strong className="text-[color:var(--color-ink)]">Não há código de 6 dígitos:</strong> ele
+              só existe na conversa a dois.
+            </li>
+          </ul>
+        </section>
+
         <section className="space-y-2 rounded-2xl border border-[color:var(--color-line)] bg-[color:var(--color-panel)] p-6 text-sm text-[color:var(--color-ink-dim)]">
           <p>
             <strong className="text-[color:var(--color-ink)]">Resumo:</strong> o conteúdo da
