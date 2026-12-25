@@ -14,6 +14,10 @@ export const ROOM_INACTIVITY_MS = 15 * 60 * 1000;
 /** Vida máxima absoluta de uma sala, mesmo ativa. */
 export const ROOM_MAX_LIFE_MS = 24 * 60 * 60 * 1000;
 
+/** Login do painel: tentativas erradas por endereço dentro da janela. */
+export const LOGIN_MAX_FAILURES = 5;
+export const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+
 /** Sessão do operador no painel. */
 export const OPERATOR_SESSION_MS = 12 * 60 * 60 * 1000;
 

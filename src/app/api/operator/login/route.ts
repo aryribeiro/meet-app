@@ -1,7 +1,7 @@
-import { db } from "@/lib/server/db";
+import { clearLoginAttempts, db, registerLoginAttempt } from "@/lib/server/db";
 import { verifyPassword, randomToken } from "@/lib/server/auth";
 import { badRequest, json, prepare, readBody, unauthorized } from "@/lib/server/http";
-import { OPERATOR_SESSION_MS } from "@/lib/shared/constants";
+import { LOGIN_MAX_FAILURES, OPERATOR_SESSION_MS } from "@/lib/shared/constants";
 
 export const runtime = "nodejs";
 
@@ -17,6 +17,10 @@ export async function POST(req: Request): Promise<Response> {
     return badRequest("Informe a senha.");
   }
 
+  if ((await registerLoginAttempt(req)) > LOGIN_MAX_FAILURES) {
+    return json({ error: "Muitas tentativas. Aguarde 15 minutos." }, 429);
+  }
+
   const res = await db().execute("SELECT password_hash, salt FROM operator WHERE id = 1");
   const row = res.rows[0];
   if (!row) return unauthorized("Operador não configurado.");
@@ -26,6 +30,8 @@ export async function POST(req: Request): Promise<Response> {
     salt: String(row["salt"]),
   });
   if (!ok) return unauthorized("Senha incorreta.");
+
+  await clearLoginAttempts(req);
 
   const token = randomToken();
   const now = Date.now();

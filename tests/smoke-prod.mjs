@@ -6,7 +6,7 @@ import { api, check, loadEnv, summary } from "./_helpers.mjs";
 loadEnv();
 const BASE = process.env.BASE_URL ?? "https://meet2026.vercel.app";
 process.env.BASE_URL = BASE;
-const OPERATOR_PASSWORD = process.env.OPERATOR_PASSWORD ?? "admin123";
+const { OPERATOR_PASSWORD } = process.env;
 
 async function page(path) {
   const res = await fetch(`${BASE}${path}`);
@@ -36,10 +36,13 @@ async function main() {
   r = await api("/api/operator/login", { method: "POST", body: { password: "senha-errada-xyz" } });
   check("login errado rejeitado (401)", r.status === 401);
 
-  r = await api("/api/operator/login", { method: "POST", body: { password: OPERATOR_PASSWORD } });
+  // Sem OPERATOR_PASSWORD não há 2ª tentativa: cada erro conta para o limite de login.
+  if (process.env.OPERATOR_PASSWORD) {
+    r = await api("/api/operator/login", { method: "POST", body: { password: OPERATOR_PASSWORD } });
+  }
   if (r.status !== 200) {
     console.log(
-      "\n(senha do operador já foi trocada — ciclo completo de sala pulado; smoke parcial ok)",
+      "\n(sem OPERATOR_PASSWORD válida — ciclo completo de sala pulado; smoke parcial ok)",
     );
     summary("Smoke produção");
     return;

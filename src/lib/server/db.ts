@@ -1,5 +1,6 @@
+import { createHash } from "node:crypto";
 import { createClient, type Client } from "@libsql/client";
-import { ROOM_INACTIVITY_MS, ROOM_MAX_LIFE_MS } from "@/lib/shared/constants";
+import { LOGIN_WINDOW_MS, ROOM_INACTIVITY_MS, ROOM_MAX_LIFE_MS } from "@/lib/shared/constants";
 import { hashPassword, verifyPassword } from "./auth";
 
 // Cliente Turso singleton por instância de Function (reuso de conexão entre invocações
@@ -71,6 +72,8 @@ export function ensureSchema(): Promise<void> {
           created_at INTEGER NOT NULL
         )`,
         `CREATE INDEX IF NOT EXISTS idx_signals_room ON signals(room_id, seq)`,
+        // Tentativas de login do painel ainda não confirmadas (endereço só como hash).
+        `CREATE TABLE IF NOT EXISTS login_attempts (ip_hash TEXT NOT NULL, at INTEGER NOT NULL)`,
       ],
       "write",
     );
@@ -101,6 +104,35 @@ export async function operatorStillInitial(): Promise<boolean> {
   });
 }
 
+/** A Vercel sobrescreve x-real-ip: o visitante não consegue forjar. */
+function addressHash(req: Request): string {
+  return createHash("sha256").update(req.headers.get("x-real-ip") ?? "local").digest("hex");
+}
+
+/**
+ * Anota a tentativa ANTES de conferir a senha e devolve quantas há na janela —
+ * assim uma rajada simultânea também é contada.
+ */
+export async function registerLoginAttempt(req: Request): Promise<number> {
+  const ip = addressHash(req);
+  const now = Date.now();
+  const [, count] = await db().batch(
+    [
+      { sql: "INSERT INTO login_attempts (ip_hash, at) VALUES (?, ?)", args: [ip, now] },
+      {
+        sql: "SELECT COUNT(*) AS n FROM login_attempts WHERE ip_hash = ? AND at > ?",
+        args: [ip, now - LOGIN_WINDOW_MS],
+      },
+    ],
+    "write",
+  );
+  return Number(count?.rows[0]?.["n"] ?? 0);
+}
+
+export async function clearLoginAttempts(req: Request): Promise<void> {
+  await db().execute({ sql: "DELETE FROM login_attempts WHERE ip_hash = ?", args: [addressHash(req)] });
+}
+
 /**
  * Limpeza lazy (Vercel Hobby não tem cron de alta frequência): apaga sinalização de
  * salas mortas e as próprias salas expiradas/encerradas. Chamada em toda rota de API —
@@ -122,6 +154,7 @@ export async function lazyCleanup(): Promise<void> {
         args: [now, now - ROOM_MAX_LIFE_MS],
       },
       { sql: `DELETE FROM operator_sessions WHERE expires_at < ?`, args: [now] },
+      { sql: `DELETE FROM login_attempts WHERE at < ?`, args: [now - LOGIN_WINDOW_MS] },
     ],
     "write",
   );

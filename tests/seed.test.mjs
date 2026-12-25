@@ -31,10 +31,26 @@ async function main() {
   r = await post("/api/rooms", { token });
   check("com a senha inicial, criar sala é recusado (403)", r.status === 403, String(r.status));
 
-  r = await post("/api/operator/password", { token, newPassword: randomUUID() });
+  const nova = randomUUID();
+  r = await post("/api/operator/password", { token, newPassword: nova });
   check("troca da senha aceita", r.status === 200);
   r = await post("/api/rooms", { token });
   check("depois da troca, cria sala", r.status === 200 && typeof r.data?.roomId === "string");
+
+  // Limite de tentativas por endereço (na Vercel o cabeçalho não pode ser forjado).
+  const de = (ip, password) =>
+    api("/api/operator/login", { method: "POST", body: { password }, headers: { "x-real-ip": ip } });
+  const erros = [];
+  for (let i = 0; i < 5; i++) erros.push((await de("203.0.113.7", "errada")).status);
+  check("5 erros seguidos ainda respondem 401", erros.every((s) => s === 401), erros.join());
+  check("o 6º é bloqueado (429)", (await de("203.0.113.7", "errada")).status === 429);
+  check("bloqueado vale até para a senha certa", (await de("203.0.113.7", nova)).status === 429);
+  check("outro endereço continua entrando", (await de("198.51.100.9", nova)).status === 200);
+  for (let i = 0; i < 4; i++) await de("192.0.2.4", "errada");
+  await de("192.0.2.4", nova);
+  check("acertar zera a contagem", (await de("192.0.2.4", "errada")).status === 401);
+  const rajada = await Promise.all(Array.from({ length: 12 }, () => de("192.0.2.99", "errada")));
+  check("em rajada simultânea, só 5 são conferidas", rajada.filter((x) => x.status === 401).length <= 5);
 }
 
 main()

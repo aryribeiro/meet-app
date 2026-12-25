@@ -13,10 +13,11 @@ const OPERATOR_PASSWORD = process.env.OPERATOR_PASSWORD ?? "admin123";
 
 async function main() {
   console.log("\n— Login do operador —");
-  let r = await api("/api/operator/login", { method: "POST", body: { password: "senha-errada" } });
+  const headers = { "x-real-ip": `teste-${Date.now()}` };
+  let r = await api("/api/operator/login", { method: "POST", headers, body: { password: "senha-errada" } });
   check("senha errada é rejeitada (401)", r.status === 401);
 
-  r = await api("/api/operator/login", { method: "POST", body: { password: OPERATOR_PASSWORD } });
+  r = await api("/api/operator/login", { method: "POST", headers, body: { password: OPERATOR_PASSWORD } });
   const session = r.status === 200 ? r.data?.token : null;
   if (session) {
     check("senha correta emite sessão", typeof session === "string");
