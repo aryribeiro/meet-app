@@ -39,6 +39,7 @@ async function main() {
   check("troca da senha aceita", r.status === 200);
   r = await post("/api/rooms", { token });
   check("depois da troca, cria sala", r.status === 200 && typeof r.data?.roomId === "string");
+  const sala = r.data;
 
   r = await post("/api/ice", { roomId: r.data?.roomId, token: r.data?.hostToken });
   const turn = r.data?.iceServers?.find((s) => s.username);
@@ -47,6 +48,10 @@ async function main() {
   const assinatura = createHmac("sha1", env.TURN_SECRET).update(turn?.username ?? "").digest("base64");
   check("credencial é a assinatura que o coturn confere", turn?.credential === assinatura);
   check("o segredo do relay nunca sai do servidor", !JSON.stringify(r.data).includes(env.TURN_SECRET));
+  r = await post("/api/ice", { roomId: sala.roomId, token: sala.hostToken });
+  const outro = r.data?.iceServers?.find((s) => s.username);
+  const pessoa = (s) => s?.username.split(":")[1];
+  check("pedir de novo não abre outra cota no relay", Boolean(pessoa(turn)) && pessoa(outro) === pessoa(turn));
 
   // Limite de tentativas por endereço (na Vercel o cabeçalho não pode ser forjado).
   const de = (ip, password) =>

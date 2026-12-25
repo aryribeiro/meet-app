@@ -34,7 +34,7 @@ fingerprint
 use-auth-secret
 static-auth-secret=$SEGREDO
 stale-nonce=600
-user-quota=20
+user-quota=40
 total-quota=200
 # Só mídia: nada de TCP para terceiros, terminal de controle ou TLS local.
 no-tcp-relay
@@ -73,6 +73,10 @@ for p in tcp udp; do
   iptables -t nat -C PREROUTING -p $p --dport 443 -j REDIRECT --to-ports 3478 2> /dev/null ||
     iptables -t nat -A PREROUTING -p $p --dport 443 -j REDIRECT --to-ports 3478
 done
+# O relay fala com a própria máquina só na faixa de mídia, nunca com outros serviços dela.
+SO_MIDIA=(-d "$INTERNO" -p udp --sport 49160:50159 ! --dport 49160:50159 -j REJECT)
+iptables -C OUTPUT "${SO_MIDIA[@]}" 2> /dev/null || iptables -I OUTPUT 1 "${SO_MIDIA[@]}"
+systemctl mask -q --now rpcbind.socket rpcbind.service 2> /dev/null || true
 netfilter-persistent save > /dev/null 2>&1
 
 # Correções de segurança sozinhas; se pedirem reinício, às 4h de Brasília.

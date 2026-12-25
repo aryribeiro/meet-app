@@ -1,4 +1,4 @@
-import { createHmac, randomBytes } from "node:crypto";
+import { createHmac } from "node:crypto";
 import { authRoom, json, prepareLight, readBody, unauthorized } from "@/lib/server/http";
 import { ROOM_MAX_LIFE_MS } from "@/lib/shared/constants";
 
@@ -11,21 +11,23 @@ const STUN: RTCIceServer = {
 };
 
 /**
- * Relay próprio (coturn, use-auth-secret): usuário = "validade:aleatório" e senha
- * = assinatura dele com o segredo. Vence junto com a vida máxima da sala.
+ * Relay próprio (coturn, use-auth-secret): usuário = "validade:participante" e
+ * senha = assinatura dele com o segredo. O participante é sempre o mesmo para o
+ * mesmo token de sala: o coturn conta a cota por ele, e pedir de novo não abre outra.
  */
-function temporaryLogin(secret: string): { username: string; credential: string } {
+function temporaryLogin(secret: string, roomToken: string): { username: string; credential: string } {
   const expires = Math.floor((Date.now() + ROOM_MAX_LIFE_MS) / 1000);
-  const username = `${expires}:${randomBytes(6).toString("hex")}`;
+  const participant = createHmac("sha256", secret).update(roomToken).digest("hex").slice(0, 16);
+  const username = `${expires}:${participant}`;
   return { username, credential: createHmac("sha1", secret).update(username).digest("base64") };
 }
 
 /** Sem TURN_SECRET, aceita usuário e senha fixos de um provedor. */
-function turnServer(): RTCIceServer | null {
+function turnServer(roomToken = ""): RTCIceServer | null {
   const turnUrl = process.env.TURN_URL;
   const secret = process.env.TURN_SECRET;
   const { username, credential } = secret
-    ? temporaryLogin(secret)
+    ? temporaryLogin(secret, roomToken)
     : { username: process.env.TURN_USERNAME, credential: process.env.TURN_CREDENTIAL };
   if (!turnUrl || !username || !credential) return null;
   // TURN_URL aceita várias URLs separadas por vírgula (provedores entregam
@@ -54,6 +56,6 @@ export async function POST(req: Request): Promise<Response> {
   if (typeof roomId !== "string" || !(await authRoom(roomId, body["token"]))) {
     return unauthorized();
   }
-  const turn = turnServer();
+  const turn = turnServer(String(body["token"]));
   return json({ iceServers: turn ? [STUN, turn] : [STUN], relayAvailable: turn !== null });
 }
