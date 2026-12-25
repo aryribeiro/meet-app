@@ -7,6 +7,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHmac, randomUUID } from "node:crypto";
+import { createClient } from "@libsql/client";
 import { api, check, summary } from "./_helpers.mjs";
 
 const PORT = 3100;
@@ -46,6 +47,8 @@ async function main() {
   r = await post("/api/rooms", { token });
   check("depois da troca, cria sala", r.status === 200 && typeof r.data?.roomId === "string");
   const sala = r.data;
+  const { rows } = await createClient({ url: env.TURSO_DATABASE_URL }).execute("SELECT expires_at - created_at AS vida FROM rooms");
+  check("a sala não vence no meio da conversa: vale 24 h ou até encerrar", Number(rows[0]?.vida) === 24 * 3600 * 1000, String(rows[0]?.vida));
 
   const pedirRelay = async () =>
     (await post("/api/ice", { roomId: sala.roomId, token: sala.hostToken })).data?.iceServers?.filter((s) => s.username);

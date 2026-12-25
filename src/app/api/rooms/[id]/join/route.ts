@@ -1,4 +1,4 @@
-import { db, touchRoom } from "@/lib/server/db";
+import { db } from "@/lib/server/db";
 import { randomToken, verifyPassword } from "@/lib/server/auth";
 import { badRequest, json, notFound, prepare, readBody, unauthorized } from "@/lib/server/http";
 
@@ -51,6 +51,5 @@ export async function POST(
     return json({ error: "A sala já está cheia (limite de 2 pessoas)." }, 409);
   }
 
-  await touchRoom(id);
   return json({ guestToken });
 }

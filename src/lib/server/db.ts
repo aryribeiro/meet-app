@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { createClient, type Client } from "@libsql/client";
-import { LOGIN_WINDOW_MS, ROOM_INACTIVITY_MS, ROOM_MAX_LIFE_MS } from "@/lib/shared/constants";
+import { LOGIN_WINDOW_MS, ROOM_MAX_LIFE_MS } from "@/lib/shared/constants";
 import { hashPassword, verifyPassword } from "./auth";
 
 // Cliente Turso singleton por instância de Function (reuso de conexão entre invocações
@@ -49,8 +49,8 @@ export function ensureSchema(): Promise<void> {
         )`,
         // Salas: host_token emitido na criação; guest_token preenchido na entrada do
         // convidado por UPDATE atômico (vaga única — rejeita o 3º participante).
-        // password_hash/salt: senha opcional da sala (PBKDF2). expires_at: expiração
-        // por inatividade, renovada a cada requisição autorizada.
+        // password_hash/salt: senha opcional da sala (PBKDF2). expires_at: fim da
+        // vida da sala que ninguém encerrou (last_activity ficou sem uso).
         `CREATE TABLE IF NOT EXISTS rooms (
           id TEXT PRIMARY KEY,
           password_hash TEXT,
@@ -158,13 +158,4 @@ export async function lazyCleanup(): Promise<void> {
     ],
     "write",
   );
-}
-
-/** Renova a expiração por inatividade de uma sala (chamado em rotas autorizadas). */
-export async function touchRoom(roomId: string): Promise<void> {
-  const now = Date.now();
-  await db().execute({
-    sql: `UPDATE rooms SET last_activity = ?, expires_at = ? WHERE id = ? AND status = 'open'`,
-    args: [now, now + ROOM_INACTIVITY_MS, roomId],
-  });
 }

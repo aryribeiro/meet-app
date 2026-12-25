@@ -8,7 +8,7 @@ pelo servidor**. A sinalização é uma caixa de correio efêmera no Turso (libS
 consultada por polling HTTP — sem WebSocket, sem serviços de sinalização de
 terceiros, custo zero (Vercel Hobby + Turso free + relay próprio na Oracle Cloud Always Free).
 
-Produção: **https://meet2026.vercel.app** · Versão atual: **v1.12.1** (histórico em
+Produção: **https://meet2026.vercel.app** · Versão atual: **v1.13.0** (histórico em
 [Releases](https://github.com/aryribeiro/meet-app/releases)).
 
 Validado em campo pelo autor: PC cabeado (fibra com CGNAT) ↔ celular 5G via relay,
@@ -25,8 +25,8 @@ Este é um web app de uso pessoal: o código é aberto para quem quiser implanta
 - **Salas 1:1 efêmeras** — criadas só pelo operador no painel `/painel`; link do
   anfitrião com token no fragmento (`#k=`, fora de logs) + link limpo do convidado;
   senha de sala opcional (PBKDF2); vaga única atômica (3º participante rejeitado);
-  a sala expira com 15 min sem uso ou 24 h de vida, e o link morre quando a
-  conversa termina.
+  a sala espera o convidado o tempo que for (até 24 h) e só termina quando alguém
+  encerra ou fecha a página; aí o link morre e o convidado volta à página inicial.
 - **Código de segurança (SAS)** — 6 dígitos derivados dos fingerprints DTLS
   (ordem canônica), lidos em voz alta pelos dois lados: prova de que nem o
   operador do serviço consegue interceptar a chamada.
@@ -54,7 +54,9 @@ Este é um web app de uso pessoal: o código é aberto para quem quiser implanta
   a tela aparece grande para o outro lado e as duas câmeras encolhem para uma
   fileira embaixo, como no Google Meet; parar (pelo botão ou pelo próprio
   navegador) devolve o palco 50/50. A tela nunca perde resolução na escada de
-  qualidade, só bitrate.
+  qualidade, só bitrate. **Com som:** no Chrome e no Edge do computador,
+  marque a opção de compartilhar áudio ao escolher a aba, a janela ou a tela;
+  o quadro de quem apresenta diz se está indo com ou sem som.
 - **Tela cheia** — botão ⛶: só o palco, cobrindo a janela inteira, em PC,
   Android e iPhone (é um modo do próprio app; onde o navegador permite, entra
   também na tela cheia nativa). Com apresentação, a tela fica grande em cima e
@@ -117,7 +119,8 @@ Este é um web app de uso pessoal: o código é aberto para quem quiser implanta
   tem token de sala).
 - `src/lib/client/`
   - `signaling.ts` — polling ~1 s que **dorme** pós-conexão; backoff exponencial
-    (1s→8s) com jitter em falha; timeout de handshake de 5 min; quem renegocia
+    (1s→8s) com jitter em falha; espera longa só espaça para 3 s, nunca desiste;
+    a proposta de conexão sai sempre antes dos endereços dela; quem renegocia
     (tela, câmera tardia) acorda o polling do outro lado por mensagem no canal
     direto e os dois voltam a dormir 3 s depois de a negociação estabilizar;
   - `useWebRTCCall.ts` — perfect negotiation (glare), ICE restart, watchdog de
@@ -175,7 +178,8 @@ primeiro deploy: até lá, quem chegar antes consegue entrar no painel.
 | `npm run test:ladder` | Escada de qualidade em Node puro: 37 checks (descida, subida um a um, salto severo, RTT de relay, largura de banda com gate do encoder, CPU do aparelho, anti pisca-pisca adaptativo) |
 | `npm run test:chat` | Webchat e arquivos em Node puro: 34 checks (HTML vira texto, controle/bidi removidos por code point, teto de 2000, payload inválido descartado, nome de arquivo sanitizado, allowlist por extensão, teto de 20 MB) |
 | `npm run test:video` | Geometria em Node puro: 6 checks (720×1280 é 720p; retrato detectado) |
-| `npm run test:e2e` | **Chamada real** (2 browsers, mídia fake): 52 checks — SAS igual nos dois lados, pixels de vídeo fluindo, fallback de foto por cor, troca de dispositivo, mutes, cada degrau da escada forçado e provado no encoder, na resolução que chega no outro lado (720p → 360p) e no badge, webchat (ida, volta, URL sem link, HTML hostil vira texto, 5000→2000), arquivos (bytes iguais por sha-256, exe recusado nos dois lados, nome hostil sanitizado, guarda do receptor), apresentação de tela (pixels chegam nos dois sentidos, palco muda e volta, polling dorme de novo), celular em pé (rótulo 360p e quadro inteiro), tela cheia (cobre a janela, X e ESC devolvem, apresentação em cima, controles escondidos no celular), espelho (só na prévia, nunca no remoto), encerramento com câmera e microfone desligados |
+| `npm run test:e2e` | **Chamada real** (2 browsers, mídia fake): 54 checks — SAS igual nos dois lados, pixels de vídeo fluindo, fallback de foto por cor, troca de dispositivo, mutes, cada degrau da escada forçado e provado no encoder, na resolução que chega no outro lado (720p → 360p) e no badge, webchat (ida, volta, URL sem link, HTML hostil vira texto, 5000→2000), arquivos (bytes iguais por sha-256, exe recusado nos dois lados, nome hostil sanitizado, guarda do receptor), apresentação de tela (pixels chegam nos dois sentidos, som chega e toca, palco muda e volta, polling dorme de novo), celular em pé (rótulo 360p e quadro inteiro), tela cheia (cobre a janela, X e ESC devolvem, apresentação em cima, controles escondidos no celular), espelho (só na prévia, nunca no remoto), encerramento com câmera e microfone desligados |
+| `node scripts/e2e-ciclo.mjs` | Começo e fim: espera longa não cai, convidado atrasado conecta, encerrou = convidado na página inicial sem voltar à chamada |
 | `STRESS=N npm run test:e2e` | O mesmo + N ciclos completos da escada nos dois lados ao mesmo tempo, vídeo vivo ao fim de cada ciclo |
 | `RELAY=1 npm run test:e2e` | O mesmo, com **relay-only forçado** — prova o caminho TURN de ponta a ponta |
 | `npm run qa:shots` | Capturas para QA visual: home, espera, conectado (desktop e celular), foto/inicial, badges da escada, chat com arquivo, apresentação, tela cheia |

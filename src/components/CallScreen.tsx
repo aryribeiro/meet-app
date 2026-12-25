@@ -509,7 +509,11 @@ export function CallScreen({
           {call.localScreenStream && (
             <ScreenTile
               stream={call.localScreenStream}
-              label="Sua tela (o que o outro vê)"
+              label={
+                call.localScreenStream.getAudioTracks().length > 0
+                  ? "Sua tela, com som"
+                  : "Sua tela, sem som (para enviar o som, compartilhe de novo e marque a opção de áudio)"
+              }
               tile="screen-local"
               muted
             />

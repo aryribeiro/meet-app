@@ -4,14 +4,14 @@
 /** Intervalo do polling de sinalização (ms). */
 export const POLL_INTERVAL_MS = 1000;
 
-/** Timeout do handshake: se a conexão P2P não estabelecer nesse prazo, o cliente
- *  para o polling e desiste — nunca deixar polling infinito consumindo o free tier. */
-export const HANDSHAKE_TIMEOUT_MS = 5 * 60 * 1000;
+/** Espera longa (ninguém entrou, ou reconexão demorada): depois de POLL_SLOW_AFTER_MS
+ *  o polling fica mais espaçado, para não gastar o free tier. Ele NUNCA desiste
+ *  sozinho: quem encerra a reunião são as pessoas. */
+export const POLL_SLOW_AFTER_MS = 2 * 60 * 1000;
+export const POLL_SLOW_INTERVAL_MS = 3000;
 
-/** Sala expira após esse período sem nenhuma requisição autorizada (limpeza lazy). */
-export const ROOM_INACTIVITY_MS = 15 * 60 * 1000;
-
-/** Vida máxima absoluta de uma sala, mesmo ativa. */
+/** Vida de uma sala que ninguém encerrou. Sem prazo por inatividade: com a chamada
+ *  estável o app não fala com o servidor, e a sala venceria no meio da conversa. */
 export const ROOM_MAX_LIFE_MS = 24 * 60 * 60 * 1000;
 
 /** Login do painel: tentativas erradas por endereço dentro da janela. */
@@ -69,8 +69,10 @@ export const VIDEO_SD_MAX_BITRATE = 400_000;
  *  Subida: RECOVER_* em RECOVER_SAMPLES amostras sobe UM degrau, nunca pula. */
 export const SEVERE_LOSS = 0.2;
 
-/** Reconexão no meio da chamada: quanto esperar antes de tentar de novo. */
+/** Reconexão no meio da chamada: espera antes de tentar de novo. Dobra a cada
+ *  tentativa sem sucesso, até o teto. */
 export const RESTART_RETRY_MS = 15_000;
+export const RESTART_RETRY_MAX_MS = 120_000;
 
 /** Amostra com menos pacotes novos que isto é ignorada (não decidir sobre ruído). */
 export const MIN_DELTA_PACKETS = 20;
@@ -130,6 +132,14 @@ export const SCREEN_MAX_HEIGHT = 1080;
 export const SCREEN_CODECS: readonly string[] = ["video/AV1", "video/VP9", "video/VP8"];
 /** Teto da câmera de quem apresenta: ela aparece em miniatura e cede internet para a tela. */
 export const CAMERA_WHILE_SCREEN_BITRATE = 300_000;
+
+/** Teto do SOM da tela por degrau. Música e vídeo pedem mais que voz. */
+export const SCREEN_AUDIO_MAX_BITRATE: Record<QualityTier, number> = {
+  0: 96_000,
+  1: 64_000,
+  2: 32_000,
+  3: 16_000,
+};
 
 // ——— Webchat (texto puro pelo DataChannel; efêmero, nunca persistido) ———
 

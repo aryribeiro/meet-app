@@ -16,16 +16,15 @@ import {
   QualityMonitor,
   TIER_PROFILES,
   applyTierProfile,
+  captureScreen,
   isQualityTier,
   preferScreenCodecs,
   type SendReport,
 } from "./media";
 import {
   CHAT_MAX_MESSAGES,
+  RESTART_RETRY_MAX_MS,
   RESTART_RETRY_MS,
-  SCREEN_FRAME_RATE,
-  SCREEN_MAX_HEIGHT,
-  SCREEN_MAX_WIDTH,
   TIER_AUDIO_HD,
   TIER_HD,
   type QualityTier,
@@ -78,7 +77,6 @@ export type CallState =
   | "connected"
   | "reconnecting"
   | "ended"
-  | "timeout"
   | "expired"
   // A rede bloqueou o caminho direto (CGNAT/VPN/firewall) e não há TURN que
   // salve — estado terminal com explicação honesta, nunca "reconectando" eterno.
@@ -167,6 +165,7 @@ export function useWebRTCCall(args: UseWebRTCCallArgs): UseWebRTCCallResult {
   const [remoteScreenStream, setRemoteScreenStream] = useState<MediaStream | null>(null);
   const screenTrackRef = useRef<MediaStreamTrack | null>(null);
   const screenSenderRef = useRef<RTCRtpSender | null>(null);
+  const screenAudioSenderRef = useRef<RTCRtpSender | null>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
   // Fluxos remotos: o id do fluxo da câmera, o id anunciado como tela e os que
   // chegaram antes do anúncio (a ordem entre DataChannel e ontrack não é garantida).
@@ -194,9 +193,9 @@ export function useWebRTCCall(args: UseWebRTCCallArgs): UseWebRTCCallResult {
   // Fim da chamada (por qualquer motivo): câmera, microfone e tela DESLIGAM na
   // hora — a luz da webcam apaga sem precisar de F5 (relato de campo 13/09).
   useEffect(() => {
-    if (state === "ended" || state === "timeout" || state === "expired" || state === "p2p-failed") {
+    if (state === "ended" || state === "expired" || state === "p2p-failed") {
       for (const t of args.localStream.getTracks()) t.stop();
-      screenTrackRef.current?.stop();
+      for (const t of screenStreamRef.current?.getTracks() ?? []) t.stop();
     }
   }, [state, args.localStream]);
   const [streamEpoch, setStreamEpoch] = useState(0);
@@ -240,6 +239,18 @@ export function useWebRTCCall(args: UseWebRTCCallArgs): UseWebRTCCallResult {
     });
     pcRef.current = pc;
 
+    // Fim da conversa vindo de fora (o outro encerrou, ou a sala não existe mais).
+    // Fecha tudo: conexão deixada aberta cai segundos depois, e o aviso de
+    // "reconectando" devolveria a pessoa para a tela da chamada.
+    const finish = (final: "ended" | "expired") => {
+      if (disposed || endedRef.current) return;
+      endedRef.current = true;
+      setState(final);
+      monitorRef.current?.stop();
+      signaling.close();
+      pc.close();
+    };
+
     // Watchdog do primeiro handshake: peer entrou e a conexão P2P não fechou em
     // 75 s → rede bloqueando (CGNAT/VPN). Vira estado terminal explicado.
     let connectWatchdog: ReturnType<typeof setTimeout> | null = null;
@@ -260,9 +271,7 @@ export function useWebRTCCall(args: UseWebRTCCallArgs): UseWebRTCCallResult {
           }, 75_000);
         }
       },
-      onDead: (reason) => {
-        if (!disposed) setState(reason === "timeout" ? "timeout" : "expired");
-      },
+      onDead: () => finish(everConnectedRef.current ? "ended" : "expired"),
       onMessage: handleSignal,
     });
     signalingRef.current = signaling;
@@ -288,10 +297,7 @@ export function useWebRTCCall(args: UseWebRTCCallArgs): UseWebRTCCallResult {
         tier: isQualityTier(m?.tier) ? m.tier : undefined,
       });
     });
-    channel.on("bye", () => {
-      endedRef.current = true;
-      setState("ended");
-    });
+    channel.on("bye", () => finish("ended"));
     // Webchat: o que vem do outro lado é entrada hostil — validado em forma,
     // tamanho e caracteres antes de tocar a tela; inválido é descartado em silêncio.
     channel.on("chat", (payload) => {
@@ -428,13 +434,15 @@ export function useWebRTCCall(args: UseWebRTCCallArgs): UseWebRTCCallResult {
     // sem conexão depois de RESTART_RETRY_MS, tenta outra vez.
     let restarting = false;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let retryMs = RESTART_RETRY_MS;
     const restart = async () => {
-      if (restarting || disposed || hardFailedRef.current) return;
+      if (restarting || disposed || hardFailedRef.current || endedRef.current) return;
       restarting = true;
       if (retryTimer) clearTimeout(retryTimer);
       retryTimer = setTimeout(() => {
         if (everConnectedRef.current && !endedRef.current && pc.connectionState !== "connected") void restart();
-      }, RESTART_RETRY_MS);
+      }, retryMs);
+      retryMs = Math.min(retryMs * 2, RESTART_RETRY_MAX_MS);
       signaling.wake();
       try {
         const res = await fetchIceServers(args.roomId, args.token);
@@ -454,11 +462,14 @@ export function useWebRTCCall(args: UseWebRTCCallArgs): UseWebRTCCallResult {
     };
 
     pc.onconnectionstatechange = () => {
-      if (disposed) return;
+      // Estado final é final: nada depois dele muda a tela.
+      if (disposed || endedRef.current || hardFailedRef.current) return;
       switch (pc.connectionState) {
         case "connected": {
           everConnectedRef.current = true;
           failCountRef.current = 0;
+          retryMs = RESTART_RETRY_MS;
+          if (retryTimer) clearTimeout(retryTimer);
           if (connectWatchdog) {
             clearTimeout(connectWatchdog);
             connectWatchdog = null;
@@ -485,6 +496,7 @@ export function useWebRTCCall(args: UseWebRTCCallArgs): UseWebRTCCallResult {
         }
         case "disconnected":
           setState("reconnecting");
+          signaling.wake(); // se a sala acabou, o servidor conta já; se não, dorme ao reconectar
           break;
         case "failed":
           failCountRef.current += 1;
@@ -499,9 +511,6 @@ export function useWebRTCCall(args: UseWebRTCCallArgs): UseWebRTCCallResult {
           setState("reconnecting");
           void restart();
           break;
-        case "closed":
-          if (!endedRef.current) setState("ended");
-          break;
         default:
           break;
       }
@@ -510,8 +519,7 @@ export function useWebRTCCall(args: UseWebRTCCallArgs): UseWebRTCCallResult {
     async function handleSignal(payload: SignalPayload): Promise<void> {
       try {
         if (payload.kind === "bye") {
-          endedRef.current = true;
-          setState("ended");
+          finish("ended");
           return;
         }
         if (payload.kind === "description") {
@@ -615,7 +623,7 @@ export function useWebRTCCall(args: UseWebRTCCallArgs): UseWebRTCCallResult {
         let video: { scale: number | undefined; maxBitrate: number | undefined } | null = null;
         let audio: { maxBitrate: number | undefined } | null = null;
         for (const s of pc.getSenders()) {
-          if (s === screenSenderRef.current) continue;
+          if (s === screenSenderRef.current || s === screenAudioSenderRef.current) continue;
           const enc = s.getParameters().encodings?.[0];
           if (s.track?.kind === "video") {
             video = { scale: enc?.scaleResolutionDownBy, maxBitrate: enc?.maxBitrate };
@@ -635,6 +643,9 @@ export function useWebRTCCall(args: UseWebRTCCallArgs): UseWebRTCCallResult {
     // reunião, então não derrubamos a sala nesses casos.
     const onPageHide = (ev: PageTransitionEvent) => {
       if (ev.persisted) return;
+      // "Tentar de novo" depois de falhar a conexão recarrega a página: a sala tem de
+      // continuar existindo.
+      if (hardFailedRef.current) return;
       channel.send("bye", {});
       void signaling.post({ kind: "bye" });
       void endRoom(args.roomId, args.token);
@@ -648,7 +659,7 @@ export function useWebRTCCall(args: UseWebRTCCallArgs): UseWebRTCCallResult {
       cancelSleep();
       window.removeEventListener("pagehide", onPageHide);
       delete window.__meetQA;
-      screenTrackRef.current?.stop();
+      for (const t of screenStreamRef.current?.getTracks() ?? []) t.stop();
       screenTrackRef.current = null;
       for (const u of objectUrlsRef.current.splice(0)) URL.revokeObjectURL(u);
       monitor.stop();
@@ -712,18 +723,20 @@ export function useWebRTCCall(args: UseWebRTCCallArgs): UseWebRTCCallResult {
   const stopScreenShare = useCallback(() => {
     const track = screenTrackRef.current;
     const stream = screenStreamRef.current;
-    const sender = screenSenderRef.current;
+    const senders = [screenSenderRef.current, screenAudioSenderRef.current];
     if (!track || !stream) return;
     screenTrackRef.current = null;
     screenStreamRef.current = null;
     screenSenderRef.current = null;
+    screenAudioSenderRef.current = null;
     channelRef.current?.send("screen", { on: false, streamId: stream.id } satisfies ScreenPayload);
     try {
-      if (sender) pcRef.current?.removeTrack(sender); // renegociação coberta pelo perfect negotiation
+      // renegociação coberta pelo perfect negotiation
+      for (const sender of senders) if (sender) pcRef.current?.removeTrack(sender);
     } catch {
       // conexão já fechada
     }
-    track.stop();
+    for (const t of stream.getTracks()) t.stop();
     monitorRef.current?.setScreenTrackId(null);
     // A câmera deixa de ser miniatura e volta ao perfil do degrau atual.
     if (pcRef.current) {
@@ -744,14 +757,7 @@ export function useWebRTCCall(args: UseWebRTCCallArgs): UseWebRTCCallResult {
       let stream = given ?? null;
       if (!stream) {
         try {
-          stream = await navigator.mediaDevices.getDisplayMedia({
-            video: {
-              frameRate: { ideal: SCREEN_FRAME_RATE, max: SCREEN_FRAME_RATE },
-              width: { max: SCREEN_MAX_WIDTH },
-              height: { max: SCREEN_MAX_HEIGHT },
-            },
-            audio: false,
-          });
+          stream = await captureScreen();
         } catch {
           return false; // cancelou o diálogo ou o navegador negou
         }
@@ -770,6 +776,12 @@ export function useWebRTCCall(args: UseWebRTCCallArgs): UseWebRTCCallResult {
       channelRef.current?.send("screen", { on: true, streamId: stream.id } satisfies ScreenPayload);
       screenSenderRef.current = pc.addTrack(track, stream);
       preferScreenCodecs(pc, screenSenderRef.current);
+      // O som vai no MESMO fluxo da imagem: chega junto e toca no quadro da tela.
+      const sound = stream.getAudioTracks()[0];
+      if (sound) {
+        sound.contentHint = "music";
+        screenAudioSenderRef.current = pc.addTrack(sound, stream);
+      }
       monitorRef.current?.setScreenTrackId(track.id);
       void applyTierProfile(
         pc,
@@ -934,10 +946,11 @@ export function useWebRTCCall(args: UseWebRTCCallArgs): UseWebRTCCallResult {
     // Câmera e microfone apagam NA HORA do clique — antes de qualquer rede
     // (as chamadas HTTP abaixo podem levar segundos).
     for (const t of args.localStream.getTracks()) t.stop();
-    screenTrackRef.current?.stop();
+    for (const t of screenStreamRef.current?.getTracks() ?? []) t.stop();
     channelRef.current?.send("bye", {});
     setState("ended");
     await signalingRef.current?.post({ kind: "bye" });
+    signalingRef.current?.close();
     await endRoom(args.roomId, args.token);
     pcRef.current?.close();
   }, [args.roomId, args.token, args.localStream]);

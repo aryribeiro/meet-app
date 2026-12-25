@@ -7,7 +7,6 @@ import {
   readBody,
   unauthorized,
 } from "@/lib/server/http";
-import { ROOM_INACTIVITY_MS } from "@/lib/shared/constants";
 
 export const runtime = "nodejs";
 
@@ -34,21 +33,10 @@ export async function POST(
   }
   if (payload.length > MAX_PAYLOAD_BYTES) return badRequest("Payload grande demais.");
 
-  // INSERT + renovação da expiração numa viagem só (batch).
-  const now = Date.now();
-  await db().batch(
-    [
-      {
-        sql: `INSERT INTO signals (room_id, sender, payload, created_at) VALUES (?, ?, ?, ?)`,
-        args: [id, auth.role, payload, now],
-      },
-      {
-        sql: `UPDATE rooms SET last_activity = ?, expires_at = ? WHERE id = ? AND status = 'open'`,
-        args: [now, now + ROOM_INACTIVITY_MS, id],
-      },
-    ],
-    "write",
-  );
+  await db().execute({
+    sql: `INSERT INTO signals (room_id, sender, payload, created_at) VALUES (?, ?, ?, ?)`,
+    args: [id, auth.role, payload, Date.now()],
+  });
   return json({ ok: true });
 }
 
@@ -75,10 +63,9 @@ export async function GET(
   if (!auth) return unauthorized();
   const other = auth.role === "host" ? "guest" : "host";
 
-  // Caminho mais quente do app (1 req/s por peer): ack + leitura + renovação de
-  // expiração + peerJoined numa ÚNICA viagem ao Turso (batch), na ordem certa.
-  const now = Date.now();
-  const [, msgsRes, , roomRes] = await db().batch(
+  // Caminho mais quente do app (1 req/s por peer): ack + leitura + peerJoined numa
+  // ÚNICA viagem ao Turso (batch), na ordem certa.
+  const [, msgsRes, roomRes] = await db().batch(
     [
       {
         sql: `DELETE FROM signals WHERE room_id = ? AND sender = ? AND seq <= ?`,
@@ -89,10 +76,6 @@ export async function GET(
               WHERE room_id = ? AND sender = ? AND seq > ?
               ORDER BY seq ASC LIMIT 50`,
         args: [id, other, after],
-      },
-      {
-        sql: `UPDATE rooms SET last_activity = ?, expires_at = ? WHERE id = ? AND status = 'open'`,
-        args: [now, now + ROOM_INACTIVITY_MS, id],
       },
       { sql: `SELECT guest_token FROM rooms WHERE id = ?`, args: [id] },
     ],

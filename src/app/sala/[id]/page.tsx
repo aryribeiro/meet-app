@@ -5,6 +5,7 @@
 // então não aparece em logs de acesso.
 import { use, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { PreCall, type PreCallResult } from "@/components/PreCall";
 import { CallScreen } from "@/components/CallScreen";
 import { useWebRTCCall } from "@/lib/client/useWebRTCCall";
@@ -69,6 +70,22 @@ function ActiveCall({ roomId, session }: { roomId: string; session: JoinedSessio
     };
   }, [localPhotoUrl]);
 
+  // Acabou: o convidado lê o aviso e vai sozinho para a página inicial. `replace` tira
+  // a sala do histórico: o botão voltar não devolve para uma reunião que não existe.
+  const router = useRouter();
+  const leaving = session.role === "guest" && (call.state === "ended" || call.state === "expired");
+  useEffect(() => {
+    if (!leaving) return;
+    try {
+      sessionStorage.removeItem(`meet-guest-${roomId}`);
+    } catch {
+      // sem storage
+    }
+    const timer = setTimeout(() => router.replace("/"), 4000);
+    return () => clearTimeout(timer);
+  }, [leaving, roomId, router]);
+  const goingHome = leaving ? " Voltando à página inicial…" : "";
+
   const guestLink =
     session.role === "host" && typeof window !== "undefined"
       ? `${window.location.origin}/sala/${roomId}`
@@ -78,15 +95,7 @@ function ActiveCall({ roomId, session }: { roomId: string; session: JoinedSessio
     return (
       <EndCard
         title="Conversa encerrada"
-        body="O link desta sala deixou de funcionar. Até a próxima!"
-      />
-    );
-  }
-  if (call.state === "timeout") {
-    return (
-      <EndCard
-        title="Ninguém se conectou"
-        body="A sala ficou muito tempo esperando e foi fechada. Peça um convite novo para conversar."
+        body={`O link desta sala deixou de funcionar. Até a próxima!${goingHome}`}
       />
     );
   }
@@ -94,7 +103,7 @@ function ActiveCall({ roomId, session }: { roomId: string; session: JoinedSessio
     return (
       <EndCard
         title="Este link não vale mais"
-        body="A sala expirou ou foi encerrada. Peça um convite novo para conversar."
+        body={`A sala expirou ou foi encerrada. Peça um convite novo para conversar.${goingHome}`}
       />
     );
   }

@@ -440,7 +440,7 @@ async function main() {
     // FLUIDEZ: tela 1080p com texto rolando, pelo botão de verdade. A captura falsa
     // obedece ao que o app pede (quadros por segundo e tamanho).
     await host.evaluate(() => {
-      navigator.mediaDevices.getDisplayMedia = async ({ video }) => {
+      navigator.mediaDevices.getDisplayMedia = async ({ video, audio }) => {
         const canvas = document.createElement("canvas");
         canvas.width = Math.min(1920, video.width?.max ?? 2560);
         canvas.height = Math.min(1080, video.height?.max ?? 1440);
@@ -460,6 +460,16 @@ async function main() {
         const stream = canvas.captureStream(video.frameRate.ideal);
         const track = stream.getVideoTracks()[0];
         paint();
+        if (audio) {
+          // Som contínuo de 440 Hz, para reconhecer do outro lado.
+          const ac = new AudioContext();
+          const tone = ac.createOscillator();
+          tone.frequency.value = 440;
+          const dest = ac.createMediaStreamDestination();
+          tone.connect(dest);
+          tone.start();
+          stream.addTrack(dest.stream.getAudioTracks()[0]);
+        }
         return stream;
       };
     });
@@ -476,7 +486,27 @@ async function main() {
     });
     check("tela: texto rolando em 1080p chega com 20 quadros por segundo ou mais", flow.fps >= 20 && flow.h === 1080, JSON.stringify(flow));
     console.log(`  tela no convidado: ${flow.w}x${flow.h} a ${flow.fps} fps`);
+    const sound = await guest.evaluate(async () => {
+      const v = document.querySelector('[data-tile="screen-remote"] video');
+      const [track] = v.srcObject.getAudioTracks();
+      if (!track) return { track: false };
+      const ac = new AudioContext();
+      const an = ac.createAnalyser();
+      an.fftSize = 8192;
+      ac.createMediaStreamSource(new MediaStream([track])).connect(an);
+      await new Promise((r) => setTimeout(r, 1500));
+      const bins = new Uint8Array(an.frequencyBinCount);
+      an.getByteFrequencyData(bins);
+      const top = bins.indexOf(Math.max(...bins));
+      return { track: true, muted: v.muted, hz: Math.round((top * ac.sampleRate) / an.fftSize), level: bins[top] };
+    });
+    check(
+      "tela: o som do vídeo chega e toca no convidado (tom de 440 Hz)",
+      sound.track && !sound.muted && Math.abs(sound.hz - 440) < 15 && sound.level > 100,
+      JSON.stringify(sound),
+    );
     const during = await encodings(host);
+    check("tela: a voz do anfitrião continua com o próprio teto", during.audio?.maxBitrate === 64000, JSON.stringify(during));
     check(
       "tela: câmera vira miniatura (360p) e cede internet para a tela",
       during.video?.scale === 2 && during.video?.maxBitrate === 300000,

@@ -8,8 +8,12 @@ import {
   AUDIO_BITRATE_NORMAL,
   CAMERA_WHILE_SCREEN_BITRATE,
   MIN_DELTA_PACKETS,
+  SCREEN_AUDIO_MAX_BITRATE,
   SCREEN_CODECS,
+  SCREEN_FRAME_RATE,
   SCREEN_MAX_BITRATE,
+  SCREEN_MAX_HEIGHT,
+  SCREEN_MAX_WIDTH,
   STATS_INTERVAL_MS,
   VIDEO_MAX_BITRATE,
   VIDEO_SD_MAX_BITRATE,
@@ -180,9 +184,41 @@ export async function applyTierProfile(
         scaleResolutionDownBy: screenTrack ? VIDEO_SD_SCALE : profile.videoScale,
       });
     } else if (kind === "audio") {
-      await setEncoding(sender, { maxBitrate: profile.audioMaxBitrate });
+      const voice = localStream.getAudioTracks().some((t) => t === sender.track);
+      await setEncoding(sender, {
+        maxBitrate: voice ? profile.audioMaxBitrate : SCREEN_AUDIO_MAX_BITRATE[tier],
+      });
     }
   }
+}
+
+/**
+ * Abre o diálogo do navegador e captura a tela com o som dela. O som só vem se a
+ * pessoa marcar a opção de compartilhar áudio; sem isso, vem só a imagem.
+ *
+ * Tela inteira leva o som do computador todo, inclusive a voz de quem está na
+ * conversa, que voltaria como eco: só é oferecido onde o navegador sabe tirar o som
+ * desta aba (restrictOwnAudio). Aba e janela não têm esse problema.
+ */
+export function captureScreen(): Promise<MediaStream> {
+  const supported = navigator.mediaDevices.getSupportedConstraints() as Record<string, boolean>;
+  const ownAudio = supported["restrictOwnAudio"] === true;
+  return navigator.mediaDevices.getDisplayMedia({
+    video: {
+      frameRate: { ideal: SCREEN_FRAME_RATE, max: SCREEN_FRAME_RATE },
+      width: { max: SCREEN_MAX_WIDTH },
+      height: { max: SCREEN_MAX_HEIGHT },
+    },
+    // Tratamento de voz estraga música e vídeo.
+    audio: {
+      echoCancellation: false,
+      noiseSuppression: false,
+      autoGainControl: false,
+      ...(ownAudio ? { restrictOwnAudio: true } : {}),
+    },
+    systemAudio: ownAudio ? "include" : "exclude",
+    windowAudio: "window",
+  } as DisplayMediaStreamOptions);
 }
 
 /** Põe os codecs melhores para tela na frente; o outro lado escolhe o primeiro que souber. */

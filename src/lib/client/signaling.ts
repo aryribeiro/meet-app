@@ -1,6 +1,6 @@
 // Camada SIGNALING: caixa de correio no Turso via API routes + polling HTTP.
 // Nenhuma outra camada conhece HTTP; nenhuma feature futura deve tocar aqui.
-import { HANDSHAKE_TIMEOUT_MS, POLL_INTERVAL_MS } from "@/lib/shared/constants";
+import { POLL_INTERVAL_MS, POLL_SLOW_AFTER_MS, POLL_SLOW_INTERVAL_MS } from "@/lib/shared/constants";
 
 export type SignalPayload =
   | { kind: "description"; description: RTCSessionDescriptionInit }
@@ -13,16 +13,15 @@ interface SignalingOptions {
   /** O próximo sinal só é entregue quando este termina. */
   onMessage: (payload: SignalPayload) => Promise<void>;
   onPeerJoined: () => void;
-  onDead: (reason: "expired" | "timeout") => void;
+  /** A sala não existe mais no servidor (encerrada ou vencida). */
+  onDead: () => void;
 }
 
 /**
  * Canal de sinalização com controle explícito de polling:
  * - `wake()` liga o polling (handshake/renegociação);
- * - `sleep()` desliga quando a conexão P2P estabelece (contrato: nunca polling
- *   infinito consumindo o free tier);
- * - timeout duro de handshake: se ninguém conectar em HANDSHAKE_TIMEOUT_MS,
- *   o canal morre sozinho.
+ * - `sleep()` desliga quando a conexão P2P estabelece (economia do free tier);
+ * - espera longa só espaça o polling; o canal nunca morre por demora.
  */
 export class SignalingChannel {
   private cursor = 0;
@@ -30,6 +29,7 @@ export class SignalingChannel {
   private polling = false;
   private closed = false;
   private startedAt = Date.now();
+  private peerSeen = false;
   // Backoff exponencial em falha de rede/servidor: 1s → 2s → 4s → 8s (teto),
   // com jitter para dessincronizar os dois peers; volta a 1s no primeiro sucesso.
   private delay = POLL_INTERVAL_MS;
@@ -61,7 +61,7 @@ export class SignalingChannel {
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ token: this.opts.token, payload: JSON.stringify(payload) }),
         });
-        if (res.status === 401 || res.status === 404) this.die("expired");
+        if (res.status === 401 || res.status === 404) this.die();
         if (res.status < 500) return;
       } catch {
         // rede oscilou
@@ -98,25 +98,21 @@ export class SignalingChannel {
     this.sleep();
   }
 
-  private die(reason: "expired" | "timeout"): void {
+  private die(): void {
     if (this.closed) return;
     this.close();
-    this.opts.onDead(reason);
+    this.opts.onDead();
   }
 
   private async loop(): Promise<void> {
     if (this.closed || !this.polling) return;
-    if (Date.now() - this.startedAt > HANDSHAKE_TIMEOUT_MS) {
-      this.die("timeout");
-      return;
-    }
     try {
       const res = await fetch(
         `/api/rooms/${this.opts.roomId}/signal?after=${this.cursor}`,
         { cache: "no-store", headers: { "x-room-token": this.opts.token } },
       );
       if (res.status === 401 || res.status === 404) {
-        this.die("expired");
+        this.die();
         return;
       }
       if (res.ok) {
@@ -126,6 +122,10 @@ export class SignalingChannel {
           messages: Array<{ seq: number; payload: string }>;
           peerJoined: boolean;
         };
+        if (peerJoined && !this.peerSeen) {
+          this.peerSeen = true;
+          this.startedAt = Date.now(); // chegou alguém: volta ao ritmo rápido
+        }
         if (peerJoined) this.opts.onPeerJoined();
         for (const m of messages) {
           this.cursor = Math.max(this.cursor, m.seq);
@@ -145,7 +145,8 @@ export class SignalingChannel {
     }
     if (this.polling && !this.closed) {
       const jitter = Math.floor(Math.random() * 300);
-      this.timer = setTimeout(() => void this.loop(), this.delay + jitter);
+      const pace = Date.now() - this.startedAt > POLL_SLOW_AFTER_MS ? POLL_SLOW_INTERVAL_MS : 0;
+      this.timer = setTimeout(() => void this.loop(), Math.max(this.delay, pace) + jitter);
     }
   }
 }
