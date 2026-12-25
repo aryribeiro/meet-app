@@ -39,9 +39,18 @@ G=$(o iam dynamic-group list -c "$TENANCY" --all | achar "$GRUPO")
 [ -n "$G" ] || o iam dynamic-group create --name "$GRUPO" --description "Pede a maquina ARM gratuita" \
   --matching-rule "ANY {instance.id = '$VM'}" --wait-for-state ACTIVE > /dev/null
 P=$(o iam policy list -c "$TENANCY" --all | achar "$GRUPO")
-[ -n "$P" ] || o iam policy create -c "$TENANCY" --name "$GRUPO" --description "Pede a maquina ARM gratuita" \
-  --statements "[\"Allow dynamic-group $GRUPO to manage instance-family in compartment $NOME\",\"Allow dynamic-group $GRUPO to use virtual-network-family in compartment $NOME\"]" \
-  --wait-for-state ACTIVE > /dev/null
+# Só criar e listar: não pode alterar, desligar nem apagar máquina. Limitar por
+# request.operation não serve: a Oracle recusa o próprio pedido (404).
+PODE="Allow dynamic-group $GRUPO to" EM="in compartment $NOME"
+REGRAS=$(jq -nc '$ARGS.positional' --args \
+  "$PODE manage instances $EM where any {request.permission = 'INSTANCE_CREATE', request.permission = 'INSTANCE_INSPECT', request.permission = 'INSTANCE_READ'}" \
+  "$PODE read instance-images $EM" "$PODE use subnets $EM" "$PODE use vnics $EM")
+if [ -n "$P" ]; then
+  o iam policy update --policy-id "$P" --statements "$REGRAS" --version-date "" --force > /dev/null
+else
+  o iam policy create -c "$TENANCY" --name "$GRUPO" --description "Pede a maquina ARM gratuita" \
+    --statements "$REGRAS" --wait-for-state ACTIVE > /dev/null
+fi
 
 echo "2/3 instalação no servidor"
 AQUI=$(cd "$(dirname "$0")" && pwd)
