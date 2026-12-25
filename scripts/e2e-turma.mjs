@@ -261,9 +261,14 @@ try {
     return window.__turmaQA.startScreen(c.captureStream(15));
   });
   await a1.locator("[data-turma-screen] video").waitFor({ timeout: 15000 });
-  await a1.waitForTimeout(6000);
-  const screen = (await received(a1))["Professora/screen_share"];
-  check(`tela chega em 1080p (${screen?.fps} fps, ${screen?.kbps} kbps)`, screen?.lines === 1080 && screen.fps >= 10, JSON.stringify(screen));
+  // O primeiro quadro em 1080p é pesado para o limite de 1,5 Mbps: a tela engasga e depois firma.
+  const t1 = Date.now();
+  let screen;
+  const steady = await until(async () => {
+    screen = (await received(a1))["Professora/screen_share"];
+    return screen?.lines === 1080 && screen.fps >= 12;
+  }, 15000);
+  check(`tela firma em 1080p em ${Math.round((Date.now() - t1) / 1000)} s (${screen?.fps} fps, ${screen?.kbps} kbps)`, steady, JSON.stringify(screen));
   await a1.getByRole("button", { name: "Mostrar mensagens" }).click();
   await a1.getByLabel("Mensagem para a turma").fill("Boa tarde, turma!");
   await a1.getByRole("button", { name: "Enviar" }).click();
