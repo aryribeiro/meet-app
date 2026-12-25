@@ -13,16 +13,19 @@ export const TURMA_SCREEN = { bitrate: 1_500_000, fps: 15 } as const;
 
 export const TURMA_NAME_MAX = 40;
 
+const COLONS = /[:\u02d0\u02f8\u0589\u05c3\u0703\u0704\u16ec\u1361\u1365\u1804\u205a\u2236\u2982\ua4fd\ua789\ufe13\ufe30\ufe55\uff1a]/g;
+
 /**
  * Nome que vai para a tela. "Admin:" é escrito pelo app, pela identidade que o servidor deu;
- * convidado que digita "Admin: Fulano" aparece só como "Fulano".
+ * convidado que digita "Admin: Fulano" aparece só como "Fulano". Letras de outro alfabeto
+ * imitam qualquer palavra; por isso nome de convidado também não leva dois-pontos, nem parecidos.
  */
 export function shownName(raw: string, admin: boolean): string {
   const name = raw.trim();
   if (admin) return name || "Sem nome";
-  const plain = name.normalize("NFKC").replace(/\p{Cf}/gu, "");
-  const honest = plain.replace(/^(?:\W*admin\w*\s*:)+\s*/i, "");
-  return (honest === plain ? name : honest) || "Sem nome";
+  const plain = name.normalize("NFKC").replace(/\p{Default_Ignorable_Code_Point}|\p{Cf}/gu, "").replace(COLONS, ":");
+  if (!plain.includes(":")) return plain.trim() ? name : "Sem nome";
+  return plain.replace(/^(?:\W*admin\w*\s*:)+/i, "").replace(/\s*:\s*/g, " ").trim() || "Sem nome";
 }
 
 /** Tamanho escrito no começo de um JPEG, sem abrir a imagem; null = não é JPEG. */
@@ -38,8 +41,11 @@ export function jpegSize(b: Uint8Array): { width: number; height: number } | nul
     if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
       return { height: (b[i + 5]! << 8) | b[i + 6]!, width: (b[i + 7]! << 8) | b[i + 8]! };
     }
+    // Antes do quadro só valem segmentos com tamanho (tabelas, APPn, comentário). Os sem tamanho
+    // enganariam a conta: este leitor pularia o quadro que o navegador vai abrir.
     const size = (b[i + 2]! << 8) | b[i + 3]!;
-    if (marker === 0xda || size < 2) return null;
+    const known = marker === 0xc4 || marker === 0xdb || marker === 0xdd || (marker >= 0xe0 && marker <= 0xef) || marker === 0xfe;
+    if (!known || size < 2) return null;
     i += 2 + size;
   }
   return null;

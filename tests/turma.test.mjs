@@ -10,6 +10,10 @@ name("  ADMIN : admin: Ary", false, "Ary");
 name("Ad\u200bmin\uff1a Ary", false, "Ary");
 name("[Administrador: Ary", false, "Ary");
 name("Admin:", false, "Sem nome");
+name("\u0410dmin: Ary", false, "\u0410dmin Ary");
+name("Admin\ua789 Ary", false, "Ary");
+name("Ad\u034fmin\u2236Ary", false, "Ary");
+name("\u200b\u2060", false, "Sem nome");
 name("Adminilson Souza", false, "Adminilson Souza");
 name("Família 👨‍👩‍👧", false, "Família 👨‍👩‍👧");
 
@@ -18,6 +22,8 @@ const jpeg = (w, h, sof = 0xc0) => new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 4,
 const size = (b) => JSON.stringify(jpegSize(b));
 check("lê 1280x720", size(jpeg(1280, 720)) === '{"height":720,"width":1280}', size(jpeg(1280, 720)));
 check("lê o tamanho num JPEG progressivo", jpegSize(jpeg(60000, 60000, 0xc2))?.width === 60000);
+const hidden = (marker) => new Uint8Array([0xff, 0xd8, 0xff, marker, ...jpeg(60000, 60000).slice(2)]);
+check("marcador sem tamanho antes do quadro não esconde uma imagem gigante", [0x00, 0x01, 0xd0, 0xd7, 0xd8, 0xd9].every((k) => jpegSize(hidden(k)) === null));
 check("PNG não passa", jpegSize(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0, 0, 0, 0, 0])) === null);
 check("JPEG cortado ou sem quadro não passa", jpegSize(jpeg(10, 10).slice(0, 9)) === null && jpegSize(new Uint8Array(0)) === null);
 check("segmento de tamanho zero não prende o leitor", jpegSize(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0])) === null);
