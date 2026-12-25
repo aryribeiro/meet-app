@@ -1,0 +1,2 @@
+# Roteiros do servidor não rodam com fim de linha do Windows.
+*.sh text eol=lf
