@@ -114,6 +114,7 @@ export default function PanelPage() {
           setMessage("Sessão expirou — entre de novo.");
           return;
         }
+        if (res.status === 403) setMustChange(true);
         setMessage(data?.error ?? "Não foi possível criar a reunião.");
         return;
       }

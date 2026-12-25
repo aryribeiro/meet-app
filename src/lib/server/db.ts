@@ -1,6 +1,6 @@
 import { createClient, type Client } from "@libsql/client";
 import { ROOM_INACTIVITY_MS, ROOM_MAX_LIFE_MS } from "@/lib/shared/constants";
-import { hashPassword } from "./auth";
+import { hashPassword, verifyPassword } from "./auth";
 
 // Cliente Turso singleton por instância de Function (reuso de conexão entre invocações
 // quentes — otimização barata que o plano do projeto pede).
@@ -88,6 +88,17 @@ export function ensureSchema(): Promise<void> {
     }
   })();
   return schemaReady;
+}
+
+/** O operador ainda usa a senha semente (que está no código público)? */
+export async function operatorStillInitial(): Promise<boolean> {
+  const res = await db().execute("SELECT password_hash, salt FROM operator WHERE id = 1");
+  const row = res.rows[0];
+  if (!row) return false;
+  return verifyPassword(Buffer.from(OPERATOR_SEED_B64, "base64").toString("utf8"), {
+    hash: String(row["password_hash"]),
+    salt: String(row["salt"]),
+  });
 }
 
 /**

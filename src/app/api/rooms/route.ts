@@ -1,4 +1,4 @@
-import { db } from "@/lib/server/db";
+import { db, operatorStillInitial } from "@/lib/server/db";
 import { hashPassword, randomToken, roomId } from "@/lib/server/auth";
 import {
   badRequest,
@@ -21,6 +21,10 @@ export async function POST(req: Request): Promise<Response> {
   await prepare();
   const body = await readBody(req);
   if (!(await checkOperatorSession(body["token"]))) return unauthorized();
+  // A tela só avisa; quem obriga a troca é o servidor.
+  if (await operatorStillInitial()) {
+    return json({ error: "Troque a senha inicial antes de criar reuniões." }, 403);
+  }
 
   const roomPassword = body["roomPassword"];
   if (roomPassword !== undefined && typeof roomPassword !== "string") {
