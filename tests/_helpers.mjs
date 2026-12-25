@@ -65,7 +65,7 @@ export async function createRoomViaDb(roomPassword = null) {
     sql: `INSERT INTO rooms (id, password_hash, password_salt, host_token, guest_token,
             status, created_at, last_activity, expires_at)
           VALUES (?, ?, ?, ?, NULL, 'open', ?, ?, ?)`,
-    args: [roomId, hash, salt, hostToken, now, now, now + 24 * 60 * 60 * 1000],
+    args: [roomId, hash, salt, hostToken, now, now, now + 60 * 60 * 1000],
   });
   db.close();
   return { roomId, hostToken };

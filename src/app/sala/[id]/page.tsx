@@ -103,7 +103,11 @@ function ActiveCall({ roomId, session }: { roomId: string; session: JoinedSessio
     return (
       <EndCard
         title="Este link não vale mais"
-        body={`A sala expirou ou foi encerrada. Peça um convite novo para conversar.${goingHome}`}
+        body={
+          session.role === "host"
+            ? "A reunião foi encerrada ou passou 1 hora sem ninguém entrar. Crie uma nova no painel para conversar."
+            : `A sala expirou ou foi encerrada. Peça um convite novo para conversar.${goingHome}`
+        }
       />
     );
   }

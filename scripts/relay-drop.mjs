@@ -1,10 +1,10 @@
-// Derruba o relay próprio NO MEIO de uma chamada só-relay e mede em quanto tempo ela
+// Derruba o relay em uso NO MEIO de uma chamada só-relay e mede em quanto tempo ela
 // volta pela reserva. Religa o relay no fim, dê o que der. Recusa rodar se houver
 // alguém usando o relay agora.
 //
 //   BASE_URL=https://... node scripts/relay-drop.mjs     (precisa do SSH de infra/oracle)
 //   ATRASO=2500  segura cada proposta de conexão esse tempo (ms), como uma rede ruim
-//   VOLTA=25     religa o relay próprio após esses segundos: prova a volta sem gastar a reserva
+//   VOLTA=25     religa o relay após esses segundos: prova a volta com um servidor só
 //   DETALHE=1    mostra a linha do tempo mesmo quando dá certo
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";

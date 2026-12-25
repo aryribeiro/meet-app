@@ -429,7 +429,7 @@ export function useWebRTCCall(args: UseWebRTCCallArgs): UseWebRTCCallResult {
     };
 
     // Reconexão automática (contrato): reabre o polling para os novos candidatos e
-    // pergunta de novo qual relay está no ar — se o nosso caiu, vem a reserva.
+    // pede login novo do relay. Se o servidor em uso caiu, o navegador acha o outro.
     // O navegador não avisa quando uma reconexão empaca (fica em "disconnected"):
     // sem conexão depois de RESTART_RETRY_MS, tenta outra vez.
     let restarting = false;

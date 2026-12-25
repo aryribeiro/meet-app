@@ -1,6 +1,7 @@
 import { db } from "@/lib/server/db";
 import { randomToken, verifyPassword } from "@/lib/server/auth";
 import { badRequest, json, notFound, prepare, readBody, unauthorized } from "@/lib/server/http";
+import { ROOM_MAX_LIFE_MS } from "@/lib/shared/constants";
 
 export const runtime = "nodejs";
 
@@ -11,6 +12,7 @@ export const runtime = "nodejs";
  * 2. Vaga única ocupada por UPDATE atômico (WHERE guest_token IS NULL) conferindo
  *    linhas afetadas — nunca ler-checar-escrever, para não haver race com polling.
  *    A 3ª tentativa de conexão encontra guest_token preenchido e é rejeitada.
+ *    O mesmo UPDATE troca o prazo do convite pelo da conversa.
  */
 export async function POST(
   req: Request,
@@ -42,10 +44,11 @@ export async function POST(
   }
 
   const guestToken = randomToken();
+  const now = Date.now();
   const claim = await db().execute({
-    sql: `UPDATE rooms SET guest_token = ?
-          WHERE id = ? AND guest_token IS NULL AND status = 'open'`,
-    args: [guestToken, id],
+    sql: `UPDATE rooms SET guest_token = ?, expires_at = ?
+          WHERE id = ? AND guest_token IS NULL AND status = 'open' AND expires_at >= ?`,
+    args: [guestToken, now + ROOM_MAX_LIFE_MS, id, now],
   });
   if (claim.rowsAffected === 0) {
     return json({ error: "A sala já está cheia (limite de 2 pessoas)." }, 409);

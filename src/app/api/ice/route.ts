@@ -1,12 +1,8 @@
 import { createHmac } from "node:crypto";
-import { connect } from "node:net";
 import { authRoom, json, prepareLight, readBody, unauthorized } from "@/lib/server/http";
 import { ROOM_MAX_LIFE_MS } from "@/lib/shared/constants";
 
 export const runtime = "nodejs";
-/** Quanto esperar o relay próprio responder antes de entregar a reserva. */
-const RELAY_CHECK_MS = 1200;
-
 
 // STUN público gratuito. TURN entra SOMENTE se o operador configurou credenciais
 // próprias no ambiente, e só é entregue a quem prova estar numa sala.
@@ -26,46 +22,21 @@ function temporaryLogin(secret: string, roomToken: string): { username: string; 
   return { username, credential: createHmac("sha1", secret).update(username).digest("base64") };
 }
 
-/** Aceita várias URLs separadas por vírgula: quanto mais caminhos, mais redes hostis passam. */
-function relayEntry(url?: string, username?: string, credential?: string): RTCIceServer | null {
-  const urls = (url ?? "")
+/**
+ * TURN_URL aceita vários endereços separados por vírgula: mais caminhos passam por mais
+ * redes, e o servidor principal e a reserva vão juntos (o segredo é o mesmo nos dois). O
+ * navegador usa o que estiver vivo. Sem TURN_SECRET, vale um login fixo do ambiente.
+ */
+function turnServer(roomToken: string): RTCIceServer | null {
+  const { TURN_URL, TURN_SECRET, TURN_USERNAME, TURN_CREDENTIAL } = process.env;
+  const urls = (TURN_URL ?? "")
     .split(",")
     .map((u) => u.trim())
     .filter(Boolean);
+  const { username, credential } = TURN_SECRET
+    ? temporaryLogin(TURN_SECRET, roomToken)
+    : { username: TURN_USERNAME, credential: TURN_CREDENTIAL };
   return urls.length > 0 && username && credential ? { urls, username, credential } : null;
-}
-
-/** O relay próprio atende? Basta abrir a porta TCP dele. */
-function answers(urls: string[]): Promise<boolean> {
-  const tcp = urls.find((u) => u.includes("transport=tcp"));
-  const target = tcp?.match(/^turns?:([^:?]+):(\d+)/);
-  if (!target) return Promise.resolve(true); // sem porta TCP não há como conferir
-  return new Promise((resolve) => {
-    const socket = connect({ host: target[1], port: Number(target[2]) });
-    const done = (ok: boolean) => {
-      socket.destroy();
-      resolve(ok);
-    };
-    socket.setTimeout(RELAY_CHECK_MS, () => done(false));
-    socket.once("connect", () => done(true));
-    socket.once("error", () => done(false));
-  });
-}
-
-/**
- * Com TURN_SECRET, usa o relay próprio; se ele não atende, a reserva
- * (TURN_RESERVE_URL). Nunca os dois juntos: o navegador poderia preferir a reserva
- * e gastar a cota dela. Sem TURN_SECRET, TURN_URL é de um provedor com login fixo.
- */
-async function turnServer(roomToken: string): Promise<RTCIceServer | null> {
-  const { TURN_URL, TURN_SECRET, TURN_RESERVE_URL, TURN_USERNAME, TURN_CREDENTIAL } = process.env;
-  if (!TURN_SECRET) return relayEntry(TURN_URL, TURN_USERNAME, TURN_CREDENTIAL);
-  const login = temporaryLogin(TURN_SECRET, roomToken);
-  const own = relayEntry(TURN_URL, login.username, login.credential);
-  if (own && (await answers(own.urls as string[]))) return own;
-  const reserve = relayEntry(TURN_RESERVE_URL, TURN_USERNAME, TURN_CREDENTIAL);
-  if (reserve) console.warn("[relay] próprio fora do ar: entregando a reserva");
-  return reserve ?? own;
 }
 
 /** Anônimo: só STUN e a informação de que existe relay (a pré-chamada usa isso). */
@@ -85,6 +56,6 @@ export async function POST(req: Request): Promise<Response> {
   if (typeof roomId !== "string" || !(await authRoom(roomId, body["token"]))) {
     return unauthorized();
   }
-  const turn = await turnServer(String(body["token"]));
+  const turn = turnServer(String(body["token"]));
   return json({ iceServers: turn ? [STUN, turn] : [STUN], relayAvailable: turn !== null });
 }

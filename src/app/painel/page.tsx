@@ -267,8 +267,8 @@ export default function PanelPage() {
                     </p>
                   )}
                   <p className="text-[color:var(--color-ink-dim)]">
-                    O link vale para uma conversa: quando ela termina (ou se ninguém entrar),
-                    ele deixa de funcionar.
+                    O link vale para uma conversa: quando ela termina, ele deixa de
+                    funcionar. Se o convidado não entrar em 1 hora, também.
                   </p>
                 </div>
               )}

@@ -10,8 +10,11 @@ export const POLL_INTERVAL_MS = 1000;
 export const POLL_SLOW_AFTER_MS = 2 * 60 * 1000;
 export const POLL_SLOW_INTERVAL_MS = 3000;
 
-/** Vida de uma sala que ninguém encerrou. Sem prazo por inatividade: com a chamada
- *  estável o app não fala com o servidor, e a sala venceria no meio da conversa. */
+/** Convite que ninguém usou: vale 1 hora desde a criação da sala, por segurança. */
+export const ROOM_WAIT_MS = 60 * 60 * 1000;
+
+/** Vida de uma sala com convidado que ninguém encerrou. Sem prazo por inatividade: com a
+ *  chamada estável o app não fala com o servidor, e a sala venceria no meio da conversa. */
 export const ROOM_MAX_LIFE_MS = 24 * 60 * 60 * 1000;
 
 /** Login do painel: tentativas erradas por endereço dentro da janela. */

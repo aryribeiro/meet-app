@@ -10,7 +10,7 @@
 // ruim e arruína gravações; em metade da largura cada stream é exibido perto do
 // tamanho em que foi capturado. Em telas estreitas (celular em pé) os tiles
 // empilham em coluna, um sobre o outro, mantendo o 16:9.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { UseWebRTCCallResult } from "@/lib/client/useWebRTCCall";
 import {
   TIER_PROFILES,
@@ -24,6 +24,19 @@ import { MirrorToggle, useMirrorPreference } from "@/lib/client/mirror";
 import { Avatar } from "./Avatar";
 import { ChatPanel } from "./ChatPanel";
 import { DevicePicker } from "./DevicePicker";
+
+/** Desligado é o MESMO microfone, riscado. O alto-falante riscado (🔇) fica só para o
+ *  som que se recebe: usar um pelo outro confundia quem estava mudo. */
+function MicIcon({ off }: { off: boolean }) {
+  return (
+    <span aria-hidden className="relative inline-block leading-none">
+      🎙️
+      {off && (
+        <span className="absolute left-1/2 top-1/2 h-[0.09em] w-[1.4em] -translate-x-1/2 -translate-y-1/2 -rotate-45 rounded-full bg-white shadow-[0_0_0_0.045em_rgba(0,0,0,0.8)]" />
+      )}
+    </span>
+  );
+}
 
 function MediaTile({
   stream,
@@ -148,7 +161,11 @@ function MediaTile({
       )}
       <div className="absolute bottom-2 left-2 flex items-center gap-2 rounded-lg bg-black/60 px-3 py-1 text-sm">
         <span>{label}</span>
-        {micOff && <span title="Microfone desligado">🔇</span>}
+        {micOff && (
+          <span title="Microfone desligado" className="flex items-center gap-1.5 text-[color:var(--color-warn)]">
+            <MicIcon off /> mudo
+          </span>
+        )}
       </div>
       {tier !== undefined && badge && (
         <span
@@ -256,7 +273,7 @@ function ControlButton({
   danger?: boolean;
   onClick: () => void;
   title: string;
-  children: string;
+  children: ReactNode;
 }) {
   return (
     <button
@@ -600,7 +617,7 @@ export function CallScreen({
               onClick={call.toggleMic}
               title={call.micOn ? "Desligar meu microfone" : "Ligar meu microfone"}
             >
-              {call.micOn ? "🎙️" : "🔇"}
+              <MicIcon off={!call.micOn} />
             </ControlButton>
             <ControlButton
               active={call.camOn}
@@ -664,7 +681,7 @@ export function CallScreen({
           onClick={call.toggleMic}
           title={call.micOn ? "Desligar meu microfone" : "Ligar meu microfone"}
         >
-          {call.micOn ? "🎙️" : "🔇"}
+          <MicIcon off={!call.micOn} />
         </ControlButton>
         <ControlButton
           active={call.camOn}
@@ -678,7 +695,7 @@ export function CallScreen({
           onClick={call.toggleSpeaker}
           title={call.speakerOn ? "Silenciar o som que recebo" : "Voltar a ouvir"}
         >
-          {call.speakerOn ? "🔊" : "🔈"}
+          {call.speakerOn ? "🔊" : "🔇"}
         </ControlButton>
         <ControlButton
           active

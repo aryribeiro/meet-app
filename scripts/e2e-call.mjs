@@ -223,9 +223,9 @@ async function main() {
     await host.getByRole("button", { name: "Fechar dispositivos" }).click();
     check("espelho: vídeo remoto nunca é espelhado", (await guest.evaluate(() => document.querySelector('[data-tile="remote"] video').classList.contains("mirror"))) === false);
 
-    // Mute do microfone: o outro lado deve mostrar o indicador 🔇.
+    // Mute do microfone: o outro lado deve mostrar o microfone riscado e "mudo".
     await host.getByRole("button", { name: "Desligar meu microfone" }).click();
-    await guest.locator("[title='Microfone desligado']").waitFor({ timeout: 10000 });
+    await guest.locator("[title='Microfone desligado']", { hasText: "mudo" }).waitFor({ timeout: 10000 });
     check("mute refletiu no outro participante", true);
 
     // Painel de dispositivos: abre, "troca" para o mesmo dispositivo fake (exercita

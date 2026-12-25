@@ -2,7 +2,6 @@
 // Sobe o app compilado (`npm run build` antes) com um banco LOCAL descartável —
 // nunca toca no banco real.
 import { spawn } from "node:child_process";
-import { createServer } from "node:net";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,13 +16,10 @@ const env = { ...process.env };
 env.TURSO_DATABASE_URL = `file:${join(mkdtempSync(join(tmpdir(), "meet-seed-")), "t.db").replaceAll("\\", "/")}`;
 env.TURSO_AUTH_TOKEN = randomUUID();
 // Relay com segredo compartilhado (coturn use-auth-secret).
-const RELAY_PORT = 3101;
-env.TURN_URL = `turn:127.0.0.1:${RELAY_PORT},turn:127.0.0.1:${RELAY_PORT}?transport=tcp`;
+// Dois servidores nossos: o principal e a reserva.
+const RELAYS = ["turn:203.0.113.10:3478", "turn:203.0.113.20:3478"];
+env.TURN_URL = RELAYS.join();
 env.TURN_SECRET = randomUUID();
-// Reserva de outro provedor, usada só com o relay próprio fora do ar.
-env.TURN_RESERVE_URL = "turn:reserva.invalid:80";
-env.TURN_USERNAME = "reserva";
-env.TURN_CREDENTIAL = randomUUID();
 const server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", String(PORT)], { env, stdio: "ignore" });
 
 const post = (path, body) => api(path, { method: "POST", body });
@@ -47,25 +43,23 @@ async function main() {
   r = await post("/api/rooms", { token });
   check("depois da troca, cria sala", r.status === 200 && typeof r.data?.roomId === "string");
   const sala = r.data;
-  const { rows } = await createClient({ url: env.TURSO_DATABASE_URL }).execute("SELECT expires_at - created_at AS vida FROM rooms");
-  check("a sala não vence no meio da conversa: vale 24 h ou até encerrar", Number(rows[0]?.vida) === 24 * 3600 * 1000, String(rows[0]?.vida));
+  const banco = createClient({ url: env.TURSO_DATABASE_URL });
+  const vida = async () =>
+    Math.round((Number((await banco.execute("SELECT expires_at FROM rooms")).rows[0]?.expires_at) - Date.now()) / 60000);
+  const espera = await vida();
+  check("sem convidado, o convite vale 1 hora", espera >= 59 && espera <= 60, `${espera} min`);
+  r = await post(`/api/rooms/${sala.roomId}/join`, {});
+  const conversa = await vida();
+  check("depois que o convidado entra, a sala não vence no meio da conversa", r.status === 200 && conversa >= 1439, `${conversa} min`);
+  const velha = (await post("/api/rooms", { token })).data;
+  await banco.execute({ sql: "UPDATE rooms SET expires_at = ? WHERE id = ?", args: [Date.now() - 1, velha.roomId] });
+  check("passou de 1 hora sem ninguém: o link não abre mais", (await post(`/api/rooms/${velha.roomId}/join`, {})).status === 404);
 
-  const pedirRelay = async () =>
-    (await post("/api/ice", { roomId: sala.roomId, token: sala.hostToken })).data?.iceServers?.filter((s) => s.username);
-  const caido = await pedirRelay();
+  const lista = (await post("/api/ice", { roomId: sala.roomId, token: sala.hostToken })).data?.iceServers?.filter((s) => s.username);
   check(
-    "relay próprio fora do ar: entrega só a reserva",
-    caido?.length === 1 && caido[0].username === "reserva" && caido[0].urls.join() === env.TURN_RESERVE_URL,
-    JSON.stringify(caido?.map((s) => s.urls)),
-  );
-  const relay = createServer((s) => s.destroy()).listen(RELAY_PORT, "127.0.0.1");
-  await new Promise((ok) => relay.once("listening", ok));
-  relay.unref();
-  const vivo = await pedirRelay();
-  check(
-    "relay próprio no ar: a reserva nunca vai junto",
-    vivo?.length === 1 && vivo[0].username !== "reserva",
-    JSON.stringify(vivo?.map((s) => s.urls)),
+    "principal e reserva vão juntos, com o mesmo login temporário",
+    lista?.length === 1 && lista[0].urls.join() === RELAYS.join(),
+    JSON.stringify(lista?.map((s) => s.urls)),
   );
   r = { data: sala };
 

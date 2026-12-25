@@ -25,8 +25,8 @@ Este é um web app de uso pessoal: o código é aberto para quem quiser implanta
 - **Salas 1:1 efêmeras** — criadas só pelo operador no painel `/painel`; link do
   anfitrião com token no fragmento (`#k=`, fora de logs) + link limpo do convidado;
   senha de sala opcional (PBKDF2); vaga única atômica (3º participante rejeitado);
-  a sala espera o convidado o tempo que for (até 24 h) e só termina quando alguém
-  encerra ou fecha a página; aí o link morre e o convidado volta à página inicial.
+  o convite vale 1 hora sem ninguém entrar; depois que o convidado entra, a sala só
+  termina quando alguém encerra ou fecha a página (teto de 24 h); aí o link morre e o convidado volta à página inicial.
 - **Código de segurança (SAS)** — 6 dígitos derivados dos fingerprints DTLS
   (ordem canônica), lidos em voz alta pelos dois lados: prova de que nem o
   operador do serviço consegue interceptar a chamada.
@@ -242,9 +242,11 @@ TURN_SECRET=<conteúdo do arquivo>
 O app nunca entrega o segredo: assina com ele um usuário que vence em 24 horas.
 O relay recusa redes internas e o serviço de metadados da nuvem.
 
-- **Reserva automática:** com `TURN_RESERVE_URL`, `TURN_USERNAME` e `TURN_CREDENTIAL`
-  de outro provedor, o site entrega a reserva só quando o relay próprio não responde.
-  Se ele cair no meio da chamada, ela volta sozinha em cerca de 20 segundos.
+- **Servidor reserva:** o nível gratuito dá duas máquinas pequenas. Rode os dois
+  roteiros com `meet-relay-2` no fim (`criar.sh meet-relay-2` e depois
+  `instalar-coturn.sh meet-relay-2`) e acrescente os endereços dela em `TURN_URL`; o
+  segredo é o mesmo. O navegador recebe os dois e usa o que estiver vivo. As duas ficam
+  na mesma região: se São Paulo inteira cair, só as chamadas com caminho direto seguem.
 - **Máquina maior:** `bash infra/oracle/pedir-a1.sh` deixa o servidor pedindo a ARM
   gratuita (2 OCPU, 12 GB) até sair vaga; `estado` mostra como está, `encerrar` para.
 - **Ociosidade:** a Oracle pode recolher máquinas gratuitas paradas por 7 dias.

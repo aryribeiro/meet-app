@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# Instala e configura o coturn no servidor criado por criar.sh. Pode rodar de novo.
+# Instala e configura o coturn num servidor criado por criar.sh. Pode rodar de novo.
+#   instalar-coturn.sh [meet-relay-2]   (sem argumento: o principal; o segredo é o mesmo nos dois)
 # O segredo nasce em ~/.oci/meet-relay.secret, neste PC, e vai pela conexão SSH
 # (nunca por argumento, metadado da nuvem ou repositório).
 set -euo pipefail
 
-IP=$(tr -d '\r\n' < "$HOME/.oci/meet-relay.ip")
+SERVIDOR=${1:-meet-relay}
+IP=$(tr -d '\r\n' < "$HOME/.oci/$SERVIDOR.ip")
 SEGREDO="$HOME/.oci/meet-relay.secret"
 [ -s "$SEGREDO" ] || (umask 077; openssl rand -hex 32 | tr -d '\r\n' > "$SEGREDO")
 

@@ -8,7 +8,7 @@ import {
   readBody,
   unauthorized,
 } from "@/lib/server/http";
-import { ROOM_MAX_LIFE_MS } from "@/lib/shared/constants";
+import { ROOM_WAIT_MS } from "@/lib/shared/constants";
 
 export const runtime = "nodejs";
 
@@ -50,7 +50,7 @@ export async function POST(req: Request): Promise<Response> {
             (id, password_hash, password_salt, host_token, guest_token, status,
              created_at, last_activity, expires_at)
           VALUES (?, ?, ?, ?, NULL, 'open', ?, ?, ?)`,
-    args: [id, passwordHash, passwordSalt, hostToken, now, now, now + ROOM_MAX_LIFE_MS],
+    args: [id, passwordHash, passwordSalt, hostToken, now, now, now + ROOM_WAIT_MS],
   });
 
   return json({ roomId: id, hostToken, requiresPassword: passwordHash !== null });
