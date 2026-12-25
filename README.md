@@ -8,7 +8,7 @@ pelo servidor**. A sinalização é uma caixa de correio efêmera no Turso (libS
 consultada por polling HTTP — sem WebSocket, sem serviços de sinalização de
 terceiros, custo zero (Vercel Hobby + Turso free + TURN free tier).
 
-Produção: **https://meet2026.vercel.app** · Versão atual: **v1.9.2** (histórico em
+Produção: **https://meet2026.vercel.app** · Versão atual: **v1.9.3** (histórico em
 [Releases](https://github.com/aryribeiro/meet-app/releases)).
 
 Validado em campo pelo autor: PC cabeado (fibra com CGNAT) ↔ celular 5G via relay,
@@ -113,7 +113,8 @@ Este é um web app de uso pessoal: o código é aberto para quem quiser implanta
   lazy (por amostragem no caminho quente). Sem cron, sem estado em memória.
 - `src/app/api/` — criar sala (operador), entrar (senha + vaga atômica + token de
   sala), sinalização protegida por token (GET de polling = **1 batch** ao banco),
-  encerrar, ICE servers (TURN via env, multi-URL).
+  encerrar, ICE servers (TURN via env, multi-URL; a credencial só sai para quem
+  tem token de sala).
 - `src/lib/client/`
   - `signaling.ts` — polling ~1 s que **dorme** pós-conexão; backoff exponencial
     (1s→8s) com jitter em falha; timeout de handshake de 5 min; quem renegocia
@@ -160,7 +161,8 @@ npm run dev
 
 Banco (uma vez): `turso db create meet-app` + `turso db tokens create meet-app`.
 O schema é criado na primeira requisição. Senha inicial do painel: `admin123` —
-o painel **obriga a troca** no primeiro login.
+enquanto ela não for trocada, o servidor **não cria salas**. Troque logo após o
+primeiro deploy: até lá, quem chegar antes consegue entrar no painel.
 
 ## Testes
 
@@ -168,6 +170,7 @@ o painel **obriga a troca** no primeiro login.
 |---|---|
 | `npm run typecheck` | TypeScript estrito sem erros |
 | `npm run test:api` | Rotas contra o Turso real: senha, vaga atômica, expiração, limpeza |
+| `npm run test:seed` | Instalação nova em banco local descartável (rode `npm run build` antes): senha inicial não cria sala; limite de login, inclusive em rajada |
 | `npm run test:handshake` | Dois peers simulados trocando offer/answer pelas rotas reais |
 | `npm run test:ladder` | Escada de qualidade em Node puro: 37 checks (descida, subida um a um, salto severo, RTT de relay, largura de banda com gate do encoder, CPU do aparelho, anti pisca-pisca adaptativo) |
 | `npm run test:chat` | Webchat e arquivos em Node puro: 34 checks (HTML vira texto, controle/bidi removidos por code point, teto de 2000, payload inválido descartado, nome de arquivo sanitizado, allowlist por extensão, teto de 20 MB) |
@@ -199,6 +202,13 @@ no próprio lado — o mesmo que o usuário já pode fazer pela interface.
    o framework Next.js.
 2. Env vars no projeto: `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` e as `TURN_*`.
 3. `git push` (ou `npx vercel --prod`) → depois `npm run smoke:prod`.
+
+## Limites e proteções
+
+- Cada sala é para **2 pessoas**; a terceira é recusada.
+- Login do painel: após 5 erros, o endereço espera 15 minutos.
+- A credencial do servidor de retransmissão só é entregue a quem está numa sala.
+- A chave da sala nunca vai no endereço das consultas ao servidor.
 
 ## TURN (necessário para 4G/5G/CGNAT e VPN)
 
