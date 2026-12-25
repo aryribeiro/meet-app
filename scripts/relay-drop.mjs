@@ -3,6 +3,8 @@
 // alguém usando o relay agora.
 //
 //   BASE_URL=https://... node scripts/relay-drop.mjs     (precisa do SSH de infra/oracle)
+//   ATRASO=2500  segura cada proposta de conexão esse tempo (ms), como uma rede ruim
+//   DETALHE=1    mostra a linha do tempo mesmo quando dá certo
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -26,18 +28,37 @@ const { roomId, hostToken } = await createRoomViaDb();
 const browser = await chromium.launch({
   args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", "--autoplay-policy=no-user-gesture-required"],
 });
+const requests = [];
 const enter = async (name, hash) => {
   const page = await (await browser.newContext({ permissions: ["camera", "microphone"] })).newPage();
   // Guarda as conexões para ler por qual servidor a mídia está passando.
   await page.addInitScript(() => {
     const Native = window.RTCPeerConnection;
     window.__pcs = [];
+    window.__log = [];
     window.RTCPeerConnection = class extends Native {
       constructor(...a) {
         super(...a);
         window.__pcs.push(this);
+        const log = (what) => window.__log.push([Date.now(), what]);
+        for (const [ev, prop] of [["connectionstatechange", "connectionState"], ["iceconnectionstatechange", "iceConnectionState"], ["signalingstatechange", "signalingState"]])
+          this.addEventListener(ev, () => log(`${prop}=${this[prop]}`));
+        this.addEventListener("negotiationneeded", () => log("negotiationneeded"));
+        this.addEventListener("icecandidate", (e) => e.candidate && log(`candidato ${e.candidate.type} ${e.candidate.url ?? ""}`));
+        this.addEventListener("icecandidateerror", (e) => log(`erro de candidato ${e.errorCode} ${e.url}`));
       }
     };
+  });
+  if (process.env.ATRASO) {
+    await page.route("**/signal", async (route) => {
+      if (route.request().postData()?.includes("description")) await new Promise((r) => setTimeout(r, Number(process.env.ATRASO)));
+      await route.continue();
+    });
+  }
+  page.on("response", (r) => {
+    const u = new URL(r.url()).pathname;
+    if (u.startsWith("/api/") && (u.endsWith("/ice") || r.request().method() === "POST"))
+      requests.push([Date.now(), name, `${r.request().method()} ${u.split("/").at(-1)} -> ${r.status()}`]);
   });
   await page.goto(`${BASE}/sala/${roomId}${hash}`);
   await page.getByPlaceholder("Como o outro vai te ver").fill(name);
@@ -53,12 +74,18 @@ const relayOf = (page) =>
     const local = stats.find((s) => s.id === pair?.localCandidateId);
     return { state: pc.connectionState, address: local?.address ?? null, url: local?.url ?? null };
   });
-const alive = (page) =>
+// Segundos até o vídeo recebido andar de novo (null = não andou em 20 s). "Conectado"
+// só descreve o lado de quem lê: a imagem pode levar mais um instante.
+const videoBack = (page) =>
   page.evaluate(async () => {
-    const v = document.querySelector('[data-tile="remote"] video');
-    const a = v?.getVideoPlaybackQuality().totalVideoFrames ?? 0;
-    await new Promise((r) => setTimeout(r, 1500));
-    return (v?.getVideoPlaybackQuality().totalVideoFrames ?? 0) - a > 5;
+    const frames = () => document.querySelector('[data-tile="remote"] video')?.getVideoPlaybackQuality().totalVideoFrames ?? 0;
+    const t = Date.now();
+    while (Date.now() - t < 20000) {
+      const a = frames();
+      await new Promise((r) => setTimeout(r, 1000));
+      if (frames() - a > 5) return (Date.now() - t) / 1000;
+    }
+    return null;
   });
 
 try {
@@ -78,7 +105,16 @@ try {
     if ([h, g].every((s) => s.state === "connected" && s.url && !s.url.includes(ip))) back = h;
   }
   check(`relay caiu: a chamada voltou sozinha pela reserva em ${Math.round((Date.now() - t0) / 1000)} s`, Boolean(back), JSON.stringify(await relayOf(host)));
-  if (back) check("vídeo andando de novo nos dois lados", (await alive(host)) && (await alive(guest)));
+  const video = back ? await Promise.all([videoBack(host), videoBack(guest)]) : [null, null];
+  check("vídeo andando de novo nos dois lados", video.every((s) => s !== null), `segundos após conectar: Ana ${video[0]}, Bruno ${video[1]}`);
+  if (video.includes(null) || process.env.DETALHE) {
+    console.log(`  vídeo após conectar: Ana ${video[0]} s, Bruno ${video[1]} s`);
+    const lines = [...requests];
+    for (const [n, p] of [["Ana", host], ["Bruno", guest]])
+      for (const [at, what] of await p.evaluate(() => window.__log)) lines.push([at, n, what]);
+    for (const [at, n, what] of lines.filter((l) => l[0] >= t0).sort((a, b) => a[0] - b[0]))
+      console.log(`  ${((at - t0) / 1000).toFixed(1).padStart(5)} s  ${n.padEnd(5)} ${what}`);
+  }
 } finally {
   server("sudo systemctl start coturn");
   await browser.close();

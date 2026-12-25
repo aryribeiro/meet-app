@@ -22,6 +22,7 @@ import {
 } from "./media";
 import {
   CHAT_MAX_MESSAGES,
+  RESTART_RETRY_MS,
   SCREEN_FRAME_RATE,
   SCREEN_MAX_HEIGHT,
   SCREEN_MAX_WIDTH,
@@ -262,7 +263,7 @@ export function useWebRTCCall(args: UseWebRTCCallArgs): UseWebRTCCallResult {
       onDead: (reason) => {
         if (!disposed) setState(reason === "timeout" ? "timeout" : "expired");
       },
-      onMessage: (payload: SignalPayload) => void handleSignal(payload),
+      onMessage: handleSignal,
     });
     signalingRef.current = signaling;
 
@@ -423,10 +424,17 @@ export function useWebRTCCall(args: UseWebRTCCallArgs): UseWebRTCCallResult {
 
     // Reconexão automática (contrato): reabre o polling para os novos candidatos e
     // pergunta de novo qual relay está no ar — se o nosso caiu, vem a reserva.
+    // O navegador não avisa quando uma reconexão empaca (fica em "disconnected"):
+    // sem conexão depois de RESTART_RETRY_MS, tenta outra vez.
     let restarting = false;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
     const restart = async () => {
       if (restarting || disposed || hardFailedRef.current) return;
       restarting = true;
+      if (retryTimer) clearTimeout(retryTimer);
+      retryTimer = setTimeout(() => {
+        if (everConnectedRef.current && !endedRef.current && pc.connectionState !== "connected") void restart();
+      }, RESTART_RETRY_MS);
       signaling.wake();
       try {
         const res = await fetchIceServers(args.roomId, args.token);
@@ -636,6 +644,7 @@ export function useWebRTCCall(args: UseWebRTCCallArgs): UseWebRTCCallResult {
     return () => {
       disposed = true;
       if (connectWatchdog) clearTimeout(connectWatchdog);
+      if (retryTimer) clearTimeout(retryTimer);
       cancelSleep();
       window.removeEventListener("pagehide", onPageHide);
       delete window.__meetQA;

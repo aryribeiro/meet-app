@@ -10,7 +10,8 @@ export type SignalPayload =
 interface SignalingOptions {
   roomId: string;
   token: string;
-  onMessage: (payload: SignalPayload) => void;
+  /** O próximo sinal só é entregue quando este termina. */
+  onMessage: (payload: SignalPayload) => Promise<void>;
   onPeerJoined: () => void;
   onDead: (reason: "expired" | "timeout") => void;
 }
@@ -23,16 +24,6 @@ interface SignalingOptions {
  * - timeout duro de handshake: se ninguém conectar em HANDSHAKE_TIMEOUT_MS,
  *   o canal morre sozinho.
  */
-/** Servidores de conexão da sala (STUN + relay que estiver no ar). Só para quem tem token. */
-export function fetchIceServers(roomId: string, token: string): Promise<Response> {
-  return fetch("/api/ice", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ roomId, token }),
-    cache: "no-store",
-  });
-}
-
 export class SignalingChannel {
   private cursor = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -43,31 +34,48 @@ export class SignalingChannel {
   // com jitter para dessincronizar os dois peers; volta a 1s no primeiro sucesso.
   private delay = POLL_INTERVAL_MS;
   private readonly opts: SignalingOptions;
+  /** Última descrição em envio: os candidatos dela esperam por ela. */
+  private descriptionSent: Promise<void> = Promise.resolve();
 
   constructor(opts: SignalingOptions) {
     this.opts = opts;
   }
 
-  async post(payload: SignalPayload): Promise<void> {
-    if (this.closed) return;
-    try {
-      const res = await fetch(`/api/rooms/${this.opts.roomId}/signal`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ token: this.opts.token, payload: JSON.stringify(payload) }),
-      });
-      if (res.status === 401 || res.status === 404) this.die("expired");
-    } catch {
-      // Falha transitória de rede: o próximo poll/post tenta de novo.
+  /**
+   * Envia um sinal. A descrição sempre chega ANTES dos candidatos dela: candidato que
+   * chega primeiro é descartado pelo outro lado, e a chamada nunca conecta.
+   */
+  post(payload: SignalPayload): Promise<void> {
+    if (payload.kind === "bye") return this.deliver(payload);
+    const sent = this.descriptionSent.then(() => this.deliver(payload));
+    if (payload.kind === "description") this.descriptionSent = sent;
+    return sent;
+  }
+
+  /** Nunca rejeita. Falha passageira (rede, 5xx) tem mais duas tentativas. */
+  private async deliver(payload: SignalPayload): Promise<void> {
+    for (let attempt = 1; attempt <= 3 && !this.closed; attempt++) {
+      try {
+        const res = await fetch(`/api/rooms/${this.opts.roomId}/signal`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ token: this.opts.token, payload: JSON.stringify(payload) }),
+        });
+        if (res.status === 401 || res.status === 404) this.die("expired");
+        if (res.status < 500) return;
+      } catch {
+        // rede oscilou
+      }
+      if (attempt < 3) await new Promise((r) => setTimeout(r, attempt * 500));
     }
   }
 
-  /** Liga o polling (idempotente). */
   /** Polling ligado agora? (QA: prova que voltou a dormir após renegociar) */
   get isPolling(): boolean {
     return this.polling;
   }
 
+  /** Liga o polling (idempotente). */
   wake(): void {
     if (this.closed || this.polling) return;
     this.polling = true;
@@ -122,7 +130,7 @@ export class SignalingChannel {
         for (const m of messages) {
           this.cursor = Math.max(this.cursor, m.seq);
           try {
-            this.opts.onMessage(JSON.parse(m.payload) as SignalPayload);
+            await this.opts.onMessage(JSON.parse(m.payload) as SignalPayload);
           } catch {
             // Payload malformado de peer com versão diferente: ignora, nunca derruba.
           }
@@ -140,6 +148,16 @@ export class SignalingChannel {
       this.timer = setTimeout(() => void this.loop(), this.delay + jitter);
     }
   }
+}
+
+/** Servidores de conexão da sala (STUN + relay que estiver no ar). Só para quem tem token. */
+export function fetchIceServers(roomId: string, token: string): Promise<Response> {
+  return fetch("/api/ice", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ roomId, token }),
+    cache: "no-store",
+  });
 }
 
 /** Encerra a sala no servidor (mata o link para sempre). */

@@ -69,6 +69,9 @@ export const VIDEO_SD_MAX_BITRATE = 400_000;
  *  Subida: RECOVER_* em RECOVER_SAMPLES amostras sobe UM degrau, nunca pula. */
 export const SEVERE_LOSS = 0.2;
 
+/** Reconexão no meio da chamada: quanto esperar antes de tentar de novo. */
+export const RESTART_RETRY_MS = 15_000;
+
 /** Amostra com menos pacotes novos que isto é ignorada (não decidir sobre ruído). */
 export const MIN_DELTA_PACKETS = 20;
 
