@@ -20,7 +20,7 @@ export async function POST(
 
   const turma = await turmaState(id);
   // Primeiro a aula: se o servidor de mídia não responder, o professor fica sabendo e
-  // ainda pode tentar de novo. Quem entrar neste meio-tempo sai pelo aviso de entrada.
+  // ainda pode tentar de novo. 
   if (turma) {
     try {
       await closeTurma(id);
@@ -36,5 +36,7 @@ export async function POST(
     ],
     "write",
   );
+  // Quem entrou entre o fechamento e a gravação do fim sai agora; daqui em diante ninguém entra.
+  if (turma) await closeTurma(id).catch(() => undefined);
   return json({ ok: true });
 }

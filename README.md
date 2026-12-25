@@ -76,7 +76,9 @@ Este é um web app de uso pessoal: o código é aberto para quem quiser implanta
 - **Miniaturas nítidas**: cada câmera sai em duas ou três definições, e o servidor manda a do
   tamanho em que a imagem aparece. Miniatura fora da tela não é enviada.
 - **Regras no servidor, não na tela**: "Mutar todos", liberar um aluno e tirar da aula valem
-  mesmo que o aluno mexa no navegador. Aluno entra calado e não apresenta tela.
+  mesmo que o aluno mexa no navegador. Aluno entra calado e não apresenta tela. Recarregar a
+  página não desfaz a decisão do professor; trocar de navegador ou usar janela anônima, sim,
+  porque o link da aula é aberto.
 - **Capacidade medida** (`infra/oracle/carga-turma.sh`): na máquina gratuita pequena, 8 alunos
   e 2 professores com perda de 0,01%. O limite é a internet dela (50 Mbps); o servidor recusa a
   11ª pessoa. Turmas maiores dependem da máquina gratuita maior (ARM).
