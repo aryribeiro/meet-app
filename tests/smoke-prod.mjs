@@ -25,6 +25,10 @@ async function main() {
 
   r = await api("/api/ice");
   check("API /ice viva", r.status === 200 && Array.isArray(r.data?.iceServers));
+  check(
+    "anônimo não recebe credencial do relay",
+    r.data?.iceServers?.every((s) => !s.username && !s.credential),
+  );
 
   r = await api("/api/rooms/salaquenaoexiste");
   check("sala inexistente responde 404 (banco alcançável)", r.status === 404);

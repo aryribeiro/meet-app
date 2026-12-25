@@ -168,14 +168,31 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
 
   const handleJoin = useCallback(
     async (result: PreCallResult) => {
-      const iceRes = await fetch("/api/ice", { cache: "no-store" });
-      const iceData = (await iceRes.json()) as { iceServers: RTCIceServer[] };
+      const showError = (error: string) =>
+        setState((prev) => (prev.phase === "precall" ? { ...prev, error } : prev));
+
+      // Os servidores de retransmissão só são entregues a quem tem token da sala.
+      const enter = async (role: "host" | "guest", token: string) => {
+        const res = await fetch("/api/ice", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ roomId: id, token }),
+          cache: "no-store",
+        }).catch(() => null);
+        if (res?.status === 401) {
+          setState({ phase: "gone" });
+          return;
+        }
+        if (!res?.ok) {
+          showError("Não foi possível entrar. Tente de novo.");
+          return;
+        }
+        const { iceServers } = (await res.json()) as { iceServers: RTCIceServer[] };
+        setState({ phase: "call", session: { role, token, profile: result, iceServers } });
+      };
 
       if (hostToken) {
-        setState({
-          phase: "call",
-          session: { role: "host", token: hostToken, profile: result, iceServers: iceData.iceServers },
-        });
+        await enter("host", hostToken);
         return;
       }
 
@@ -189,15 +206,7 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
             { cache: "no-store" },
           );
           if (probe.ok) {
-            setState({
-              phase: "call",
-              session: {
-                role: "guest",
-                token: saved,
-                profile: result,
-                iceServers: iceData.iceServers,
-              },
-            });
+            await enter("guest", saved);
             return;
           }
           sessionStorage.removeItem(`meet-guest-${id}`);
@@ -215,11 +224,7 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
         | { guestToken?: string; error?: string }
         | null;
       if (!res.ok || !data?.guestToken) {
-        setState((prev) =>
-          prev.phase === "precall"
-            ? { ...prev, error: data?.error ?? "Não foi possível entrar. Tente de novo." }
-            : prev,
-        );
+        showError(data?.error ?? "Não foi possível entrar. Tente de novo.");
         return;
       }
       try {
@@ -227,15 +232,7 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
       } catch {
         // sem storage — reentrada não estará disponível
       }
-      setState({
-        phase: "call",
-        session: {
-          role: "guest",
-          token: data.guestToken,
-          profile: result,
-          iceServers: iceData.iceServers,
-        },
-      });
+      await enter("guest", data.guestToken);
     },
     [hostToken, id],
   );

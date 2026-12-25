@@ -79,6 +79,22 @@ async function main() {
     JSON.stringify(r.data),
   );
 
+  console.log("\n— Credencial do relay só para quem está na sala —");
+  const semSegredo = (d) => Array.isArray(d?.iceServers) && d.iceServers.every((s) => !s.username && !s.credential);
+  r = await api("/api/ice");
+  check("anônimo não recebe credencial do relay", r.status === 200 && semSegredo(r.data));
+  check("anônimo ainda sabe se há relay", typeof r.data?.relayAvailable === "boolean");
+  const temRelay = r.data?.relayAvailable === true;
+  r = await api("/api/ice", { method: "POST", body: { roomId, token: "x".repeat(64) } });
+  check("token inválido não recebe credencial (401)", r.status === 401);
+  for (const [quem, token] of [["anfitrião", hostToken], ["convidado", guestToken]]) {
+    r = await api("/api/ice", { method: "POST", body: { roomId, token } });
+    check(
+      `${quem} recebe os servidores completos`,
+      r.status === 200 && (!temRelay || r.data?.iceServers?.some((s) => s.username && s.credential)),
+    );
+  }
+
   console.log("\n— Encerramento —");
   r = await api(`/api/rooms/${roomId}/end`, { method: "POST", body: { token: guestToken } });
   check("qualquer participante encerra", r.status === 200);
