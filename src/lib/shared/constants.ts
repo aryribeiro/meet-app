@@ -48,22 +48,41 @@ export const AUDIO_BITRATE_DEGRADED = 16_000;
 /** Teto de bitrate do vídeo 720p. */
 export const VIDEO_MAX_BITRATE = 1_200_000;
 
-// ——— Escada de qualidade (4 perfis; extensão da emenda 3, decidida no conselho de 2026-09-04) ———
+// ——— Escada de qualidade (extensão da emenda 3, conselho de 2026-09-04; Full HD em 25/12/2026) ———
 // Cada lado adapta SÓ O QUE ENVIA (a métrica é o que o outro reporta receber).
 // Ordem de sacrifício: resolução → vídeo → fidelidade da voz. A voz nunca cai.
+//  -1 = Full HD:   1080p @ VIDEO_FHD_MAX_BITRATE + voz 64 kbps; só computador com câmera
+//                  1080p, experimentado depois de HD estável (a chamada começa em HD)
 //   0 = HD:        720p @ VIDEO_MAX_BITRATE + voz 64 kbps
-//   1 = SD:        360p (scaleResolutionDownBy 2) @ VIDEO_SD_MAX_BITRATE + voz 64 kbps
+//   1 = SD:        360p @ VIDEO_SD_MAX_BITRATE + voz 64 kbps
 //   2 = só voz HD: vídeo desligado (foto/inicial no outro lado) + voz 64 kbps
 //   3 = voz básica: vídeo desligado + voz 16 kbps
-export type QualityTier = 0 | 1 | 2 | 3;
+export type QualityTier = -1 | 0 | 1 | 2 | 3;
+export const TIER_FHD: QualityTier = -1;
 export const TIER_HD: QualityTier = 0;
 export const TIER_SD: QualityTier = 1;
 export const TIER_AUDIO_HD: QualityTier = 2;
 export const TIER_AUDIO_LOW: QualityTier = 3;
 export const TIER_MAX: QualityTier = 3;
 
-/** Perfil SD: metade da resolução (720p → 360p) e teto de 400 kbps. */
-export const VIDEO_SD_SCALE = 2;
+/** Perfil Full HD. Medido em 25/12/2026 pelo relay, movimento na tela toda, num i7 de
+ *  2013: VP8 29 fps com 16 ms por quadro; VP9 igual; AV1 27 fps com 30 ms. */
+export const VIDEO_FHD_MAX_BITRATE = 3_000_000;
+/** Em Full HD, sair menos que esta fração dos quadros da câmera = processador no limite. */
+export const FHD_MIN_FPS_RATIO = 0.7;
+
+/** "Limitado pela rede" também aparece quando quem limita é o nosso teto de 720p (o
+ *  navegador não distingue). Com esta folga na estimativa, é o teto, e 1080p resolve. */
+export const FHD_SPARE_BPS = 1_800_000;
+
+/** A rede não segurou 1080p: espera antes de experimentar de novo. Dobra a cada queda
+ *  seguida, até o teto, para a imagem não ficar subindo e descendo. A primeira espera é
+ *  curta porque a estimativa de rede oscila no começo da chamada (medido: de 2,6 para
+ *  1,0 Mbps e de volta em ~15 s, com rede de sobra). */
+export const FHD_RETRY_MS = 30 * 1000;
+export const FHD_RETRY_MAX_MS = 16 * 60 * 1000;
+
+/** Perfil SD: 360p e teto de 400 kbps. */
 export const VIDEO_SD_MAX_BITRATE = 400_000;
 
 /** Descida: DEGRADE_* em DEGRADE_SAMPLES amostras desce UM degrau.
@@ -87,13 +106,17 @@ export const MIN_DELTA_PACKETS = 20;
  *  Abaixo de BWE_ENTER_BELOW[degrau] o degrau atual é "ruim"; para SUBIR a partir
  *  de um degrau, a estimativa precisa passar de BWE_RECOVER_ABOVE[degrau]. */
 export const BWE_ENTER_BELOW: Record<QualityTier, number> = {
+  [-1]: FHD_SPARE_BPS,
   0: 600_000,
   1: 200_000,
   2: 50_000,
   3: 0,
 };
 export const BWE_RECOVER_ABOVE: Record<QualityTier, number> = {
-  0: Number.POSITIVE_INFINITY,
+  [-1]: Number.POSITIVE_INFINITY,
+  // A estimativa não passa do que já se envia (medido: 1,2 Mbps em 720p, com rede de
+  // sobra). Exigir mais seria nunca subir: 1080p é experimentado, e a escada volta.
+  0: 1_000_000,
   1: 1_000_000,
   2: 450_000,
   3: 120_000,
@@ -119,6 +142,7 @@ export const AVATAR_MAX_SIDE = 256;
 /** Teto de bitrate da TELA por degrau da escada. A tela nunca perde resolução
  *  (texto a 360p é ilegível); perde bitrate e quadros por segundo. */
 export const SCREEN_MAX_BITRATE: Record<QualityTier, number> = {
+  [-1]: 2_500_000,
   0: 2_500_000,
   1: 1_000_000,
   2: 400_000,
@@ -138,6 +162,7 @@ export const CAMERA_WHILE_SCREEN_BITRATE = 300_000;
 
 /** Teto do SOM da tela por degrau. Música e vídeo pedem mais que voz. */
 export const SCREEN_AUDIO_MAX_BITRATE: Record<QualityTier, number> = {
+  [-1]: 96_000,
   0: 96_000,
   1: 64_000,
   2: 32_000,

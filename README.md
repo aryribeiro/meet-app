@@ -8,7 +8,7 @@ pelo servidor**. A sinalização é uma caixa de correio efêmera no Turso (libS
 consultada por polling HTTP — sem WebSocket, sem serviços de sinalização de
 terceiros, custo zero (Vercel Hobby + Turso free + relay próprio na Oracle Cloud Always Free).
 
-Produção: **https://meet2026.vercel.app** · Versão atual: **v1.13.0** (histórico em
+Produção: **https://meet2026.vercel.app** · Versão atual: **v1.15.0** (histórico em
 [Releases](https://github.com/aryribeiro/meet-app/releases)).
 
 Validado em campo pelo autor: PC cabeado (fibra com CGNAT) ↔ celular 5G via relay,
@@ -66,21 +66,25 @@ Este é um web app de uso pessoal: o código é aberto para quem quiser implanta
 
 ### Qualidade que se adapta e diz a verdade
 
-- **Escada de qualidade por lado (4 degraus, automática)** — cada participante
+- **Escada de qualidade por lado (automática)** — cada participante
   adapta só o que **envia**, pela perda que o outro reporta, pela largura de
   banda estimada (só quando o encoder declara limitação de rede) e pela
-  limitação de processador do aparelho: 720p → SD (360p) → só voz HD com
+  limitação de processador do aparelho: 1080p → 720p → SD (360p) → só voz HD com
   foto/inicial no lugar do vídeo → voz básica (16 kbps). Desce rápido (3
   amostras de 2 s), sobe devagar e um degrau por vez (5 amostras; dobra até 4×
   se ficar pisca-pisca); perda severa (> 20%) pula direto para "só voz"; latência
   alta sozinha, normal em relay, nunca pula. A voz é a última coisa a ceder. A
   escada decide a resolução e o navegador sacrifica quadros por segundo, não
   nitidez (`degradationPreference: maintain-resolution`).
+- **Full HD (1080p) no computador** — a chamada começa em 720p e, com ~10 s de
+  rede boa, o computador com câmera 1080p experimenta 1080p a 30 quadros (até 3 Mbps
+  de envio). Se a rede não segurar, volta para 720p e tenta de novo em 30 s, com
+  espera que dobra até 16 min; se for o processador, fica em 720p até o fim.
+  Celular e tablet enviam 720p e recebem 1080p.
 - **Badges honestos** — o tile local mostra a resolução que o encoder está
   mandando **de fato** e por que está limitado ("· rede", "· aparelho"); o tile
   remoto mostra a resolução que está **chegando**, lida do próprio vídeo, pelo
-  menor lado do quadro (celular em pé 720×1280 é 720p, não "1280p"). O preview
-  local segue sempre em 720p.
+  menor lado do quadro (celular em pé 720×1280 é 720p, não "1280p").
 - **Fallback de foto nos dois sentidos** — câmera desligada (ou rede degradada) →
   o outro lado vê a foto ou a inicial do nome; religou/melhorou → o vídeo volta
   sozinho (histerese).
@@ -131,7 +135,7 @@ Este é um web app de uso pessoal: o código é aberto para quem quiser implanta
     payload}`) com registro de handlers, guarda de cabeçalho por propósito e
     transferência de blobs em chunks com backpressure, serializada (um blob por
     vez); tipos desconhecidos são ignorados (compatibilidade entre versões);
-  - `media.ts` — captura 720p, perfis de envio por degrau (`setParameters`:
+  - `media.ts` — captura (1080p no computador, 720p no celular), perfis de envio por degrau (`setParameters`:
     escala e teto de bitrate, sem renegociar; perfil próprio para a tela) e
     monitor via `getStats()` a cada 2 s (perda, RTT, banda estimada, razão de
     limitação do encoder, resolução enviada, relay em uso);
@@ -175,11 +179,12 @@ primeiro deploy: até lá, quem chegar antes consegue entrar no painel.
 | `npm run test:api` | Rotas contra o Turso real: senha, vaga atômica, expiração, limpeza |
 | `npm run test:seed` | Instalação nova em banco local descartável (rode `npm run build` antes): senha inicial não cria sala; limite de login, inclusive em rajada |
 | `npm run test:handshake` | Dois peers simulados trocando offer/answer pelas rotas reais |
-| `npm run test:ladder` | Escada de qualidade em Node puro: 37 checks (descida, subida um a um, salto severo, RTT de relay, largura de banda com gate do encoder, CPU do aparelho, anti pisca-pisca adaptativo) |
+| `npm run test:ladder` | Escada de qualidade em Node puro: 52 checks (Full HD experimentado e devolvido, descida, subida um a um, salto severo, RTT de relay, largura de banda com gate do encoder, CPU do aparelho, anti pisca-pisca adaptativo) |
 | `npm run test:chat` | Webchat e arquivos em Node puro: 34 checks (HTML vira texto, controle/bidi removidos por code point, teto de 2000, payload inválido descartado, nome de arquivo sanitizado, allowlist por extensão, teto de 20 MB) |
 | `npm run test:video` | Geometria em Node puro: 6 checks (720×1280 é 720p; retrato detectado) |
 | `npm run test:e2e` | **Chamada real** (2 browsers, mídia fake): 54 checks — SAS igual nos dois lados, pixels de vídeo fluindo, fallback de foto por cor, troca de dispositivo, mutes, cada degrau da escada forçado e provado no encoder, na resolução que chega no outro lado (720p → 360p) e no badge, webchat (ida, volta, URL sem link, HTML hostil vira texto, 5000→2000), arquivos (bytes iguais por sha-256, exe recusado nos dois lados, nome hostil sanitizado, guarda do receptor), apresentação de tela (pixels chegam nos dois sentidos, som chega e toca, palco muda e volta, polling dorme de novo), celular em pé (rótulo 360p e quadro inteiro), tela cheia (cobre a janela, X e ESC devolvem, apresentação em cima, controles escondidos no celular), espelho (só na prévia, nunca no remoto), encerramento com câmera e microfone desligados |
 | `node scripts/e2e-ciclo.mjs` | Começo e fim: espera longa não cai, convidado atrasado conecta, encerrou = convidado na página inicial sem voltar à chamada |
+| `node scripts/e2e-1080.mjs` | **Full HD medido**: computador ↔ computador e computador ↔ celular; com `RELAY=1`, também estreita a internet para 900 kbps e confere a volta para 720p. `CAMERA=x.mjpeg` usa vídeo real |
 | `STRESS=N npm run test:e2e` | O mesmo + N ciclos completos da escada nos dois lados ao mesmo tempo, vídeo vivo ao fim de cada ciclo |
 | `RELAY=1 npm run test:e2e` | O mesmo, com **relay-only forçado** — prova o caminho TURN de ponta a ponta |
 | `npm run qa:shots` | Capturas para QA visual: home, espera, conectado (desktop e celular), foto/inicial, badges da escada, chat com arquivo, apresentação, tela cheia |
@@ -279,6 +284,3 @@ apresentação de tela (v1.7.0), arquivos nas mensagens (v1.8.0), tela cheia e
 cartão na home (v1.9.0), prévia sem espelho (v1.9.2). Os pontos de extensão
 continuam prontos: novos recursos entram como handlers do canal direto, tracks
 por propósito e painéis novos, sem retrabalho na sinalização.
-
-Ideia anotada, sem data: 1080p opcional só para PC em chamada direta, com a
-escada 1080 → 720 → 360.

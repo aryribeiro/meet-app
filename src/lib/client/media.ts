@@ -2,11 +2,13 @@
 // histerese. Limiares definidos ANTES do código (constants.ts; PROMPT.md emenda 3
 // estendida para 4 degraus no conselho de 2026-09-04).
 import { QualityLadder, type LimitReason, type QualitySample } from "@/lib/shared/ladder";
+import { frameLines } from "@/lib/shared/video";
 export type { LimitReason, QualitySample } from "@/lib/shared/ladder";
 import {
   AUDIO_BITRATE_DEGRADED,
   AUDIO_BITRATE_NORMAL,
   CAMERA_WHILE_SCREEN_BITRATE,
+  FHD_MIN_FPS_RATIO,
   MIN_DELTA_PACKETS,
   SCREEN_AUDIO_MAX_BITRATE,
   SCREEN_CODECS,
@@ -15,9 +17,11 @@ import {
   SCREEN_MAX_HEIGHT,
   SCREEN_MAX_WIDTH,
   STATS_INTERVAL_MS,
+  TIER_FHD,
+  TIER_HD,
+  VIDEO_FHD_MAX_BITRATE,
   VIDEO_MAX_BITRATE,
   VIDEO_SD_MAX_BITRATE,
-  VIDEO_SD_SCALE,
   type QualityTier,
 } from "@/lib/shared/constants";
 
@@ -27,16 +31,42 @@ export interface DevicePreference {
   camId?: string;
 }
 
-/** Captura com vídeo 720p (contrato) e processamento de voz ligado. */
+/** Celular e tablet ficam em 720p: 1080p esquenta o aparelho, gasta bateria e o plano de
+ *  dados. O iPad se apresenta como Mac, mas só ele tem tela de toque. */
+function isPhoneOrTablet(): boolean {
+  const { userAgent, maxTouchPoints } = navigator;
+  return /Android|iPhone|iPad|Mobile/i.test(userAgent) || (/Macintosh/.test(userAgent) && maxTouchPoints > 1);
+}
+
+/** Pedido de câmera: 1080p no computador, 720p no celular. São preferências: uma câmera
+ *  mais simples entrega o que tem. Os 30 quadros por segundo evitam a webcam que só faz
+ *  1080p a 5 quadros. */
+export function cameraConstraints(camId?: string): MediaTrackConstraints {
+  const [width, height] = isPhoneOrTablet() ? [1280, 720] : [1920, 1080];
+  return {
+    width: { ideal: width },
+    height: { ideal: height },
+    frameRate: { ideal: 30 },
+    ...(camId ? { deviceId: { exact: camId } } : { facingMode: "user" }),
+  };
+}
+
+const capturedLines = (track: MediaStreamTrack): number => {
+  const { width = 0, height = 0 } = track.getSettings();
+  return frameLines(width, height);
+};
+
+/** Este lado pode mandar 1080p agora? */
+export function canSendFullHd(camera: MediaStreamTrack | undefined): boolean {
+  return camera !== undefined && camera.enabled && !isPhoneOrTablet() && capturedLines(camera) >= 1080;
+}
+
+/** Captura com vídeo e processamento de voz ligado. */
 export async function getLocalMedia(
   withVideo: boolean,
   pref: DevicePreference = {},
 ): Promise<MediaStream> {
-  const video: MediaTrackConstraints | false = withVideo
-    ? pref.camId
-      ? { deviceId: { exact: pref.camId }, width: { ideal: 1280 }, height: { ideal: 720 } }
-      : { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: "user" }
-    : false;
+  const video = withVideo && cameraConstraints(pref.camId);
   const audio: MediaTrackConstraints = {
     echoCancellation: true,
     noiseSuppression: true,
@@ -82,8 +112,8 @@ export async function listDevices(): Promise<{
 export interface TierProfile {
   /** Vídeo é enviado neste degrau? (false = foto/inicial do outro lado) */
   video: boolean;
-  /** Divisor de resolução aplicado no encoder (1 = 720p, 2 = 360p). */
-  videoScale: number;
+  /** Linhas enviadas (menor lado do quadro). Câmera menor que isso vai como é. */
+  videoLines: number;
   videoMaxBitrate: number;
   audioMaxBitrate: number;
   /** Rótulo curto para o badge do tile. */
@@ -91,30 +121,37 @@ export interface TierProfile {
 }
 
 export const TIER_PROFILES: Record<QualityTier, TierProfile> = {
+  [-1]: {
+    video: true,
+    videoLines: 1080,
+    videoMaxBitrate: VIDEO_FHD_MAX_BITRATE,
+    audioMaxBitrate: AUDIO_BITRATE_NORMAL,
+    label: "Full HD",
+  },
   0: {
     video: true,
-    videoScale: 1,
+    videoLines: 720,
     videoMaxBitrate: VIDEO_MAX_BITRATE,
     audioMaxBitrate: AUDIO_BITRATE_NORMAL,
     label: "HD",
   },
   1: {
     video: true,
-    videoScale: VIDEO_SD_SCALE,
+    videoLines: 360,
     videoMaxBitrate: VIDEO_SD_MAX_BITRATE,
     audioMaxBitrate: AUDIO_BITRATE_NORMAL,
     label: "SD",
   },
   2: {
     video: false,
-    videoScale: 1,
+    videoLines: 720,
     videoMaxBitrate: VIDEO_MAX_BITRATE,
     audioMaxBitrate: AUDIO_BITRATE_NORMAL,
     label: "Só voz",
   },
   3: {
     video: false,
-    videoScale: 1,
+    videoLines: 720,
     videoMaxBitrate: VIDEO_MAX_BITRATE,
     audioMaxBitrate: AUDIO_BITRATE_DEGRADED,
     label: "Voz básica",
@@ -122,7 +159,7 @@ export const TIER_PROFILES: Record<QualityTier, TierProfile> = {
 };
 
 export function isQualityTier(n: unknown): n is QualityTier {
-  return n === 0 || n === 1 || n === 2 || n === 3;
+  return n === -1 || n === 0 || n === 1 || n === 2 || n === 3;
 }
 
 /** Ajusta a codificação de um sender (setParameters: sem renegociar, sem tocar
@@ -133,7 +170,7 @@ async function setEncoding(
 ): Promise<void> {
   const params = sender.getParameters();
   if (patch.scaleResolutionDownBy !== undefined) {
-    // A ESCADA decide a resolução (720p ou 360p). Sob aperto de rede o navegador
+    // A ESCADA decide a resolução (1080p, 720p ou 360p). Sob aperto de rede o navegador
     // sacrifica quadros por segundo, não nitidez — para conversa gravada, um
     // 720p a 15 fps vale mais que um 360p borrado a 30 fps. (Firefox ignora.)
     params.degradationPreference = "maintain-resolution";
@@ -181,7 +218,10 @@ export async function applyTierProfile(
         maxBitrate: screenTrack
           ? Math.min(profile.videoMaxBitrate, CAMERA_WHILE_SCREEN_BITRATE)
           : profile.videoMaxBitrate,
-        scaleResolutionDownBy: screenTrack ? VIDEO_SD_SCALE : profile.videoScale,
+        scaleResolutionDownBy: Math.max(
+          1,
+          ((sender.track && capturedLines(sender.track)) || 720) / (screenTrack ? 360 : profile.videoLines),
+        ),
       });
     } else if (kind === "audio") {
       const voice = localStream.getAudioTracks().some((t) => t === sender.track);
@@ -286,6 +326,8 @@ export class QualityMonitor {
     private readonly pc: RTCPeerConnection,
     private readonly onTier: (tier: QualityTier) => void,
     private readonly onReport?: (report: SendReport) => void,
+    /** A câmera deste lado permite 1080p agora? Conferido a cada amostra. */
+    private readonly fullHd: () => boolean = () => false,
   ) {}
 
   get tier(): QualityTier {
@@ -338,17 +380,21 @@ export class QualityMonitor {
     let sentHeight: number | null = null;
     let sentWidth: number | null = null;
     let fps: number | null = null;
+    let cameraFps = 0;
     let limitedBy: LimitReason = "none";
 
     // media-source id → trackIdentifier, para separar câmera de tela no outbound-rtp;
     // candidatos por id, para saber se o par em uso é relay.
     const sourceTrack = new Map<string, string>();
+    const sourceFps = new Map<string, number>();
     const candidateType = new Map<string, string>();
     stats.forEach((report) => {
       const r = report as unknown as Record<string, unknown>;
       if (r["type"] === "media-source" && typeof r["id"] === "string") {
         const t = r["trackIdentifier"];
         if (typeof t === "string") sourceTrack.set(r["id"], t);
+        const f = r["framesPerSecond"];
+        if (typeof f === "number") sourceFps.set(r["id"], f);
       }
       if ((r["type"] === "local-candidate" || r["type"] === "remote-candidate") && typeof r["id"] === "string") {
         const t = r["candidateType"];
@@ -381,6 +427,7 @@ export class QualityMonitor {
           if (typeof h === "number" && h > 0) sentHeight = h;
           if (typeof w === "number" && w > 0) sentWidth = w;
           if (typeof f === "number") fps = Math.round(f);
+          cameraFps = sourceFps.get(String(r["mediaSourceId"])) ?? 0;
           limitedBy = toLimitReason(r["qualityLimitationReason"]);
         }
       }
@@ -399,6 +446,11 @@ export class QualityMonitor {
     const lossRatio = Math.max(0, deltaLost) / (deltaSent + Math.max(0, deltaLost));
     // Sem vídeo saindo (degraus 2/3, câmera desligada) o encoder não é a razão.
     const videoOut = TIER_PROFILES[this.ladder.tier].video && sentHeight !== null;
+    // Nem todo navegador declara o limite do processador: quadros sumindo entre a câmera
+    // e a rede, sem ela apertar, são o mesmo sinal.
+    if (this.ladder.tier === TIER_FHD && fps !== null && fps < cameraFps * FHD_MIN_FPS_RATIO && limitedBy === "none") {
+      limitedBy = "cpu";
+    }
     const sample: QualitySample = {
       lossRatio,
       rttMs,
@@ -407,7 +459,7 @@ export class QualityMonitor {
     };
 
     if (!this.frozen) {
-      const next = this.ladder.feed(sample);
+      const next = this.ladder.setTop(this.fullHd() ? TIER_FHD : TIER_HD) ?? this.ladder.feed(sample);
       if (next !== null) this.onTier(next);
     }
 

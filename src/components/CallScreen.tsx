@@ -129,7 +129,7 @@ function MediaTile({
   const badgeTone =
     tier === undefined
       ? ""
-      : tier === TIER_HD && report?.limitedBy !== "bandwidth" && report?.limitedBy !== "cpu"
+      : tier <= TIER_HD && report?.limitedBy !== "bandwidth" && report?.limitedBy !== "cpu"
         ? "text-[color:var(--color-ok)]"
         : tier === TIER_SD || tier === TIER_HD
           ? "text-[color:var(--color-ink)]"
@@ -212,7 +212,7 @@ function ScreenTile({
 /** Texto honesto da faixa de qualidade, pelo pior degrau entre os dois lados. */
 function qualityNotice(localTier: QualityTier, remoteTier: QualityTier): string | null {
   const worst = Math.max(localTier, remoteTier) as QualityTier;
-  if (worst === TIER_HD) return null;
+  if (worst <= TIER_HD) return null;
   if (worst === TIER_SD) {
     return "A internet oscilou: o vídeo está em definição menor para a conversa continuar fluida. Volta ao normal sozinho quando melhorar.";
   }
@@ -358,7 +358,7 @@ export function CallScreen({
     call.remoteMedia.camOn &&
     !call.remoteMedia.fallback;
 
-  // O preview local mostra SEMPRE a captura cheia (720p): a adaptação de
+  // O preview local mostra SEMPRE a captura cheia: a adaptação de
   // qualidade muda só o que é ENVIADO, nunca como a pessoa se vê.
   const localShowsVideo = call.camOn && !call.localFallback;
 

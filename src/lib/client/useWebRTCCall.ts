@@ -16,6 +16,8 @@ import {
   QualityMonitor,
   TIER_PROFILES,
   applyTierProfile,
+  cameraConstraints,
+  canSendFullHd,
   captureScreen,
   isQualityTier,
   preferScreenCodecs,
@@ -110,7 +112,7 @@ export interface UseWebRTCCallResult {
   speakerOn: boolean;
   /** true quando NOSSO vídeo foi degradado para foto por qualidade de rede. */
   localFallback: boolean;
-  /** Degrau da escada em que estamos ENVIANDO (0 HD, 1 SD, 2 só voz, 3 voz básica). */
+  /** Degrau da escada em que estamos ENVIANDO (-1 Full HD, 0 HD, 1 SD, 2 só voz, 3 voz básica). */
   localTier: QualityTier;
   /** Degrau em que o outro lado está enviando (derivado de `fallback` se ele for antigo). */
   remoteTier: QualityTier;
@@ -549,9 +551,9 @@ export function useWebRTCCall(args: UseWebRTCCallArgs): UseWebRTCCallResult {
       }
     }
 
-    // Escada de qualidade: 720p → SD → só voz HD → voz básica, e volta um degrau
+    // Escada de qualidade: 1080p (só computador) → 720p → SD → só voz HD → voz básica, e volta um degrau
     // por vez, com histerese (limiares no constants.ts, definidos no contrato).
-    // Só o que ENVIAMOS muda; o preview local segue em 720p.
+    // Só o que ENVIAMOS muda; o preview local segue na captura cheia.
     const monitor = new QualityMonitor(
       pc,
       (tier) => {
@@ -568,6 +570,7 @@ export function useWebRTCCall(args: UseWebRTCCallArgs): UseWebRTCCallResult {
       (report) => {
         if (!disposed) setLocalReport(report);
       },
+      () => canSendFullHd(args.localStream.getVideoTracks()[0]),
     );
     monitorRef.current = monitor;
     window.__meetQA = {
@@ -686,7 +689,7 @@ export function useWebRTCCall(args: UseWebRTCCallArgs): UseWebRTCCallResult {
       // A renegociação disparada é coberta pelo perfect negotiation.
       try {
         const cam = await navigator.mediaDevices.getUserMedia({
-          video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: "user" },
+          video: cameraConstraints(),
         });
         track = cam.getVideoTracks()[0];
       } catch {
@@ -704,6 +707,7 @@ export function useWebRTCCall(args: UseWebRTCCallArgs): UseWebRTCCallResult {
           args.localStream,
           monitorRef.current?.tier ?? TIER_HD,
           true,
+          screenTrackRef.current,
         );
       }
       sendMediaState();
@@ -914,11 +918,7 @@ export function useWebRTCCall(args: UseWebRTCCallArgs): UseWebRTCCallResult {
                 },
               }
             : {
-                video: {
-                  deviceId: { exact: deviceId },
-                  width: { ideal: 1280 },
-                  height: { ideal: 720 },
-                },
+                video: cameraConstraints(deviceId),
               },
         );
       } catch {

@@ -8,6 +8,7 @@ import {
   RECOVER_SAMPLES,
   TIER_AUDIO_HD,
   TIER_AUDIO_LOW,
+  TIER_FHD,
   TIER_HD,
   TIER_SD,
 } from "../src/lib/shared/constants.ts";
@@ -166,6 +167,54 @@ function feedN(ladder, sample, n) {
   clock += FLAP_RESET_MS + 1;
   l.feed(DEAD, tick());
   check("120 s estável zera o multiplicador", l.samplesToRecover === RECOVER_SAMPLES);
+}
+
+// 10) Full HD: degrau que só existe para quem pode (computador com câmera 1080p).
+{
+  const FAST = { ...GOOD, bweBps: 5_000_000, limitedBy: "none" };
+  const l = new QualityLadder();
+  feedN(l, FAST, RECOVER_SAMPLES * 3);
+  check("sem câmera 1080p, 720p continua sendo o topo", l.tier === TIER_HD);
+  l.setTop(TIER_FHD);
+  check("liberar o Full HD não sobe na hora: antes, 10 s bons em 720p", l.tier === TIER_HD);
+  feedN(l, { ...GOOD, bweBps: 1_300_000, limitedBy: "bandwidth" }, RECOVER_SAMPLES * 2);
+  check("rede já no limite em 720p: nem tenta 1080p", l.tier === TIER_HD);
+  const detalhe = new QualityLadder();
+  detalhe.setTop(TIER_FHD);
+  feedN(detalhe, { ...GOOD, bweBps: 2_400_000, limitedBy: "bandwidth" }, RECOVER_SAMPLES);
+  check("imagem detalhada presa no NOSSO teto de 720p, com rede livre: sobe", detalhe.tier === TIER_FHD);
+  feedN(l, { ...GOOD, bweBps: 1_200_000, limitedBy: "none" }, RECOVER_SAMPLES);
+  check("720p com folga: experimenta 1080p (a estimativa não passa do que se envia)", l.tier === TIER_FHD);
+  feedN(l, FAST, RECOVER_SAMPLES * 3);
+  check("1080p é o topo", l.tier === TIER_FHD);
+  feedN(l, { ...GOOD, bweBps: 1_200_000, limitedBy: "bandwidth" }, DEGRADE_SAMPLES);
+  check("rede apertou: 1080p → 720p, sem passar disso", l.tier === TIER_HD);
+  feedN(l, FAST, 13); // 26 s
+  check("não insiste: menos de 30 s depois continua em 720p", l.tier === TIER_HD);
+  feedN(l, FAST, 4);
+  check("passados 30 s, tenta 1080p de novo", l.tier === TIER_FHD);
+  feedN(l, { ...GOOD, bweBps: 1_200_000, limitedBy: "bandwidth" }, DEGRADE_SAMPLES);
+  feedN(l, FAST, 28); // 56 s
+  check("caiu outra vez logo depois: agora espera 1 min", l.tier === TIER_HD);
+  feedN(l, FAST, 4);
+  check("passado 1 min, tenta de novo", l.tier === TIER_FHD);
+  check("câmera trocada por uma sem 1080p: volta a 720p na hora", l.setTop(TIER_HD) === TIER_HD && l.tier === TIER_HD);
+
+  const fraco = new QualityLadder();
+  fraco.setTop(TIER_FHD);
+  feedN(fraco, FAST, RECOVER_SAMPLES);
+  feedN(fraco, { ...FAST, limitedBy: "cpu" }, DEGRADE_SAMPLES);
+  check("processador não aguentou 1080p: volta a 720p", fraco.tier === TIER_HD);
+  clock += FLAP_RESET_MS + 1;
+  fraco.setTop(TIER_FHD);
+  feedN(fraco, FAST, RECOVER_SAMPLES * 8);
+  check("aparelho fraco fica em 720p até o fim, sem sobe e desce", fraco.tier === TIER_HD);
+
+  const queda = new QualityLadder();
+  queda.setTop(TIER_FHD);
+  feedN(queda, FAST, RECOVER_SAMPLES);
+  feedN(queda, SEVERE, DEGRADE_SAMPLES);
+  check("perda severa em 1080p pula direto para só voz", queda.tier === TIER_AUDIO_HD);
 }
 
 summary("Escada de qualidade");

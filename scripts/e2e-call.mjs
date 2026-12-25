@@ -296,14 +296,18 @@ async function main() {
           .first()
           .getAttribute("data-rx-height", { timeout: 10000 }),
       );
+    // Trava em 720p: sozinha, a escada subiria para 1080p no meio da medição
+    // (essa subida é provada em scripts/e2e-1080.mjs).
+    await forceTier(host, 0);
+    await guest.locator('[data-tile="remote"] [data-rx-height="720"]').waitFor({ timeout: 15000 });
     const hdHeight = await rxHeight(guest);
 
     await forceTier(host, 1);
     await waitTierBadge(guest, 1);
     let enc = await encodings(host);
     check(
-      "SD: encoder do anfitrião em metade da resolução e 400 kbps",
-      enc.video?.scale === 2 && enc.video?.maxBitrate === 400000,
+      "SD: encoder do anfitrião em 360p (câmera 1080p dividida por 3) e 400 kbps",
+      enc.video?.scale === 3 && enc.video?.maxBitrate === 400000,
       JSON.stringify(enc),
     );
     check("SD: vídeo do anfitrião segue chegando no convidado", alive(await videosAlive(guest)));
@@ -359,15 +363,13 @@ async function main() {
     await waitTierBadge(guest, 0);
     enc = await encodings(host);
     check(
-      "HD restaurado: escala 1, 1,2 Mbps, voz 64 kbps e vídeo fluindo de novo",
-      enc.video?.scale === 1 &&
+      "HD restaurado: 720p, 1,2 Mbps, voz 64 kbps e vídeo fluindo de novo",
+      enc.video?.scale === 1.5 &&
         enc.video?.maxBitrate === 1200000 &&
         enc.audio?.maxBitrate === 64000 &&
         alive(await videosAlive(guest)),
       JSON.stringify(enc),
     );
-    await forceTier(host, null); // solta a automação
-
     // ESTRESSE opcional (STRESS=N): N ciclos completos da escada nos DOIS lados
     // ao mesmo tempo; no fim de cada ciclo o vídeo precisa estar vivo nos dois.
     const cycles = Number(process.env.STRESS ?? 0);
@@ -387,7 +389,7 @@ async function main() {
         `estresse: ${cycles} ciclos da escada nos dois lados, vídeo vivo ao fim de cada um (${Math.round((Date.now() - t0) / 1000)} s)`,
         okAll,
       );
-      await Promise.all([forceTier(host, null), forceTier(guest, null)]);
+      await forceTier(guest, null);
     }
 
     // APRESENTAÇÃO DE TELA: o gancho de QA compartilha um canvas de cor sólida
@@ -509,7 +511,7 @@ async function main() {
     check("tela: a voz do anfitrião continua com o próprio teto", during.audio?.maxBitrate === 64000, JSON.stringify(during));
     check(
       "tela: câmera vira miniatura (360p) e cede internet para a tela",
-      during.video?.scale === 2 && during.video?.maxBitrate === 300000,
+      during.video?.scale === 3 && during.video?.maxBitrate === 300000,
       JSON.stringify(during),
     );
     await host.getByRole("button", { name: "Parar de apresentar" }).click();
@@ -518,9 +520,10 @@ async function main() {
     const after = await encodings(host);
     check(
       "tela: ao parar, a câmera volta para HD",
-      after.video?.scale === 1 && after.video?.maxBitrate === 1200000,
+      after.video?.scale === 1.5 && after.video?.maxBitrate === 1200000,
       JSON.stringify(after),
     );
+    await forceTier(host, null); // solta a automação
 
     // Depois de renegociar, o polling de sinalização tem de voltar a DORMIR nos
     // dois lados (contrato: nunca polling infinito consumindo o free tier).
