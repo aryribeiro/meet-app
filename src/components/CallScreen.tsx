@@ -387,12 +387,26 @@ export function CallScreen({
     // Tela cheia nativa onde existir (PC/Android); se o navegador negar, o modo
     // do app já cobre a janela.
     if (el && typeof el.requestFullscreen === "function") {
-      void el.requestFullscreen().catch(() => undefined);
+      void el
+        .requestFullscreen()
+        .then(() => {
+          // O navegador só entra em tela cheia um instante depois do pedido. Se
+          // nesse meio tempo o modo já foi fechado, desfaz — senão o vídeo fica
+          // cobrindo os botões.
+          if (!el.hasAttribute("data-cinema") && document.fullscreenElement) {
+            return document.exitFullscreen();
+          }
+        })
+        .catch(() => undefined);
     }
     if (narrow) setCinemaControls(false);
     else pokeCinemaControls();
+    // Só fecha se a tela cheia DESTA abertura chegou a entrar: o aviso atrasado
+    // de saída da abertura anterior não pode fechar a nova.
+    let entered = false;
     const onFsChange = () => {
-      if (!document.fullscreenElement) setCinema(false);
+      if (document.fullscreenElement) entered = true;
+      else if (entered) setCinema(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") exitCinema();
