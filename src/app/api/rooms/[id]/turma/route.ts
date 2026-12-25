@@ -1,7 +1,7 @@
 import { db } from "@/lib/server/db";
 import { verifyPassword } from "@/lib/server/auth";
 import { badRequest, json, notFound, prepare, readBody, unauthorized } from "@/lib/server/http";
-import { turmaServer, turmaState, turmaToken } from "@/lib/server/turma";
+import { studentIdentity, studentRule, turmaServer, turmaState, turmaToken } from "@/lib/server/turma";
 import { ROOM_MAX_LIFE_MS } from "@/lib/shared/constants";
 import { TURMA_NAME_MAX } from "@/lib/shared/turma";
 
@@ -43,6 +43,17 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     if (!ok) return unauthorized("Senha incorreta.");
   }
 
+  let student: { identity: string; micLocked: boolean } | null = null;
+  if (role === "aluno") {
+    const device = body["aparelho"];
+    if (typeof device !== "string" || !/^[0-9a-f]{32}$/.test(device)) return badRequest("Recarregue a página e tente de novo.");
+    const identity = studentIdentity(id, device);
+    const rule = await studentRule(id, identity);
+    if (!rule) return notFound();
+    if (rule.removed) return json({ error: "O professor tirou você desta aula." }, 403);
+    student = { identity, micLocked: rule.micLocked };
+  }
+
   // Alguém entrou: vale o prazo da aula, não mais o do convite.
   await db().execute({
     sql: `UPDATE rooms SET expires_at = created_at + ? WHERE id = ?`,
@@ -50,7 +61,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   });
   return json({
     url: server.url,
-    token: await turmaToken(id, role, name, turma.micsLocked),
+    token: await turmaToken(id, role, name, student),
     role,
     micsLocked: turma.micsLocked,
   });

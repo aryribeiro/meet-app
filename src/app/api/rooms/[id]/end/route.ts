@@ -19,6 +19,15 @@ export async function POST(
   if (!auth) return unauthorized();
 
   const turma = await turmaState(id);
+  // Primeiro a aula: se o servidor de mídia não responder, o professor fica sabendo e
+  // ainda pode tentar de novo. Quem entrar neste meio-tempo sai pelo aviso de entrada.
+  if (turma) {
+    try {
+      await closeTurma(id);
+    } catch {
+      return json({ error: "O servidor da turma não respondeu. Tente de novo." }, 502);
+    }
+  }
   const c = db();
   await c.batch(
     [
@@ -27,6 +36,5 @@ export async function POST(
     ],
     "write",
   );
-  if (turma) await closeTurma(id);
   return json({ ok: true });
 }

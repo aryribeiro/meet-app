@@ -110,6 +110,8 @@ export default function PrivacyPage() {
               <strong className="text-[color:var(--color-ink)]">O servidor vê:</strong> o nome que você
               digitou, seu endereço de internet, a que horas entrou e saiu, e se abriu o microfone ou
               levantou a mão. Isso serve para a aula funcionar e não fica guardado depois dela.
+              Seu navegador guarda um número sorteado só para aquela aula: com ele, recarregar a
+              página devolve a sua vaga e mantém o que o professor decidiu.
             </li>
             <li>
               <strong className="text-[color:var(--color-ink)]">Não há código de 6 dígitos:</strong> ele

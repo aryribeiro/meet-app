@@ -70,6 +70,10 @@ room:
   max_participants: $PESSOAS
 keys:
   meetapp: "$SEGREDO"
+# A cada entrada, o app confere se o aluno foi travado, removido ou se a aula acabou.
+webhook:
+  api_key: meetapp
+  urls: ["https://meet2026.vercel.app/api/turma/aviso"]
 # Quem o professor remover não volta com a mesma entrada.
 token_revocation:
   enabled: true

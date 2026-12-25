@@ -15,6 +15,7 @@ import {
   type LocalTrackPublication,
   type Participant,
   type RemoteTrack,
+  type RemoteTrackPublication,
 } from "livekit-client";
 import { captureScreen } from "@/lib/client/media";
 import { newChatId, parseChatPayload, sanitizeChatText } from "@/lib/shared/chat";
@@ -44,6 +45,8 @@ export interface TurmaPerson {
 export interface TurmaMessage {
   id: string;
   from: string;
+  /** Pela identidade que o servidor deu, não pelo nome que a pessoa escolheu. */
+  professor: boolean;
   mine: boolean;
   text: string;
   at: number;
@@ -127,8 +130,14 @@ export function useTurma(opts: TurmaOptions) {
         if (!left) setPeople([room.localParticipant, ...room.remoteParticipants.values()].map((p) => person(p, room)));
       }, 150);
     };
-    const audio = (track: RemoteTrack, on: boolean) => {
+    // Só toca microfone, ou som de tela de professor. O servidor de mídia (1.14.1) já recusa
+    // voz com rótulo de câmera; esta é a segunda barreira, caso uma versão futura deixe passar.
+    const audio = (track: RemoteTrack, pub: RemoteTrackPublication, from: Participant, on: boolean) => {
       if (track.kind !== Track.Kind.Audio) return;
+      const allowed =
+        pub.source === Track.Source.Microphone ||
+        (pub.source === Track.Source.ScreenShareAudio && from.identity.startsWith(TURMA_PROFESSOR));
+      if (on && !allowed) return pub.setSubscribed(false);
       if (on) document.body.appendChild(track.attach()).setAttribute("data-turma-audio", "1");
       else for (const el of track.detach()) el.remove();
     };
@@ -148,12 +157,12 @@ export function useTurma(opts: TurmaOptions) {
       room.on(e, refresh);
     }
     room
-      .on(RoomEvent.TrackSubscribed, (track) => {
-        audio(track, true);
+      .on(RoomEvent.TrackSubscribed, (track, pub, from) => {
+        audio(track, pub, from, true);
         refresh();
       })
-      .on(RoomEvent.TrackUnsubscribed, (track) => {
-        audio(track, false);
+      .on(RoomEvent.TrackUnsubscribed, (track, pub, from) => {
+        audio(track, pub, from, false);
         refresh();
       })
       .on(RoomEvent.RoomMetadataChanged, (raw) => {
@@ -168,7 +177,7 @@ export function useTurma(opts: TurmaOptions) {
         try {
           const msg = parseChatPayload(JSON.parse(new TextDecoder().decode(bytes)));
           if (!msg) return;
-          const item = { id: `${from.identity}:${msg.id}`, from: from.name || "Sem nome", mine: false, text: msg.text, at: Date.now() };
+          const item = { id: `${from.identity}:${msg.id}`, from: from.name || "Sem nome", professor: from.identity.startsWith(TURMA_PROFESSOR), mine: false, text: msg.text, at: Date.now() };
           setMessages((prev) => [...prev, item].slice(-CHAT_KEEP));
         } catch {
           // mensagem inválida: ignorada
@@ -189,6 +198,8 @@ export function useTurma(opts: TurmaOptions) {
           onEndRef.current("Aula encerrada", "O link desta aula deixou de funcionar. Até a próxima!");
         } else if (reason === DisconnectReason.PARTICIPANT_REMOVED) {
           onEndRef.current("Você saiu da aula", "O professor tirou você desta aula.");
+        } else if (reason === DisconnectReason.DUPLICATE_IDENTITY) {
+          onEndRef.current("A aula abriu em outra aba", "Você entrou de novo por este navegador. Continue na aba mais recente.");
         } else {
           onEndRef.current("A conexão com a aula caiu", "Verifique sua internet e abra o link de novo para voltar.");
         }
@@ -298,7 +309,7 @@ export function useTurma(opts: TurmaOptions) {
     void room.localParticipant
       .publishData(new TextEncoder().encode(JSON.stringify(msg)), { reliable: true, topic: CHAT_TOPIC })
       .catch(() => setNotice("A mensagem não foi enviada. Tente de novo."));
-    setMessages((prev) => [...prev, { ...msg, from: "Você", mine: true }].slice(-CHAT_KEEP));
+    setMessages((prev) => [...prev, { ...msg, from: "Você", professor: false, mine: true }].slice(-CHAT_KEEP));
     return true;
   }, []);
 

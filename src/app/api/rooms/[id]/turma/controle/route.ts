@@ -1,6 +1,5 @@
 import { authRoom, badRequest, json, notFound, prepare, readBody, unauthorized } from "@/lib/server/http";
 import { removeStudent, setAllMics, setStudentMic, turmaState } from "@/lib/server/turma";
-import { TURMA_PROFESSOR } from "@/lib/shared/turma";
 
 export const runtime = "nodejs";
 
@@ -17,7 +16,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 
   const acao = body["acao"];
   const alvo = typeof body["alvo"] === "string" ? body["alvo"] : null;
-  if (body["alvo"] !== undefined && (!alvo || alvo.startsWith(TURMA_PROFESSOR))) return badRequest("Aluno inválido.");
+  if (body["alvo"] !== undefined && (!alvo || !/^aluno-[0-9a-f]{24}$/.test(alvo))) return badRequest("Aluno inválido.");
   try {
     if (acao === "travar" || acao === "liberar") {
       const locked = acao === "travar";

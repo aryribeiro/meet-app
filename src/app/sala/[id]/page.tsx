@@ -44,6 +44,19 @@ type PageState =
   | { phase: "turma"; session: TurmaSession; profile: PreCallResult; key: string }
   | { phase: "turma-end"; title: string; body: string };
 
+/** Código desta vaga na aula, só neste navegador: recarregar a página não cria outro aluno. */
+function turmaDevice(roomId: string): string {
+  const fresh = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+  try {
+    const saved = localStorage.getItem(`meet-turma-${roomId}`);
+    if (saved) return saved;
+    localStorage.setItem(`meet-turma-${roomId}`, fresh);
+  } catch {
+    // sem storage: vale só para esta visita
+  }
+  return fresh;
+}
+
 function EndCard({ title, body }: { title: string; body: string }) {
   return (
     <main className="flex min-h-dvh items-center justify-center p-6">
@@ -212,7 +225,9 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
             name: result.name,
-            ...(hostToken ? { token: hostToken } : result.password ? { password: result.password } : {}),
+            ...(hostToken
+              ? { token: hostToken }
+              : { aparelho: turmaDevice(id), ...(result.password ? { password: result.password } : {}) }),
           }),
         }).catch(() => null);
         const data = (await res?.json().catch(() => null)) as (TurmaSession & { error?: string }) | null;

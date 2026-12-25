@@ -78,6 +78,14 @@ export function ensureSchema(): Promise<void> {
           room_id TEXT PRIMARY KEY,
           mics_locked INTEGER NOT NULL DEFAULT 0
         )`,
+        // O que o professor decidiu sobre um aluno. Sem linha, ele segue a regra da turma.
+        `CREATE TABLE IF NOT EXISTS class_people (
+          room_id TEXT NOT NULL,
+          person TEXT NOT NULL,
+          mic INTEGER,
+          removed INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY (room_id, person)
+        )`,
         `CREATE TABLE IF NOT EXISTS login_attempts (ip_hash TEXT NOT NULL, at INTEGER NOT NULL)`,
       ],
       "write",
@@ -159,6 +167,7 @@ export async function lazyCleanup(): Promise<void> {
         args: [now, now - ROOM_MAX_LIFE_MS],
       },
       { sql: `DELETE FROM classes WHERE room_id NOT IN (SELECT id FROM rooms)`, args: [] },
+      { sql: `DELETE FROM class_people WHERE room_id NOT IN (SELECT id FROM rooms)`, args: [] },
       { sql: `DELETE FROM operator_sessions WHERE expires_at < ?`, args: [now] },
       { sql: `DELETE FROM login_attempts WHERE at < ?`, args: [now - LOGIN_WINDOW_MS] },
     ],

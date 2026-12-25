@@ -1,7 +1,7 @@
 // Modo turma: conversa com o LiveKit próprio (entradas e moderação). O servidor de mídia
 // só repassa quadros cifrados; a chave da aula fica no link, depois do #, e não passa aqui.
-import { randomBytes } from "node:crypto";
-import { AccessToken, RoomServiceClient, TrackSource } from "livekit-server-sdk";
+import { createHash, randomBytes } from "node:crypto";
+import { AccessToken, RoomServiceClient, ServerError, TrackSource, WebhookReceiver } from "livekit-server-sdk";
 import { db } from "@/lib/server/db";
 import { TURMA_PROFESSOR, type TurmaRole } from "@/lib/shared/turma";
 
@@ -20,6 +20,25 @@ export async function turmaState(roomId: string): Promise<{ micsLocked: boolean 
   return row ? { micsLocked: Number(row["mics_locked"]) === 1 } : null;
 }
 
+/** Vaga do aluno: o mesmo navegador volta sempre com ela, e só ele conhece o código que a gera. */
+export const studentIdentity = (roomId: string, device: string) =>
+  `aluno-${createHash("sha256").update(`${roomId}:${device}`).digest("hex").slice(0, 24)}`;
+
+/** O que vale agora para este aluno; null = a aula acabou. */
+export async function studentRule(roomId: string, identity: string): Promise<{ removed: boolean; micLocked: boolean } | null> {
+  const res = await db().execute({
+    sql: `SELECT c.mics_locked, p.mic, p.removed FROM rooms r
+          JOIN classes c ON c.room_id = r.id
+          LEFT JOIN class_people p ON p.room_id = r.id AND p.person = ?
+          WHERE r.id = ? AND r.status = 'open' AND r.expires_at > ?`,
+    args: [identity, roomId, Date.now()],
+  });
+  const row = res.rows[0];
+  if (!row) return null;
+  const locked = row["mic"] === null ? Number(row["mics_locked"]) === 1 : Number(row["mic"]) === 0;
+  return { removed: Number(row["removed"] ?? 0) === 1, micLocked: locked };
+}
+
 const STUDENT_SOURCES = [TrackSource.CAMERA, TrackSource.MICROPHONE];
 const studentSources = (micsLocked: boolean) => (micsLocked ? [TrackSource.CAMERA] : STUDENT_SOURCES);
 
@@ -28,14 +47,20 @@ const studentSources = (micsLocked: boolean) => (micsLocked ? [TrackSource.CAMER
  * ninguém vira professor mudando o próprio nome. O aluno não consegue apresentar a tela,
  * nem abrir o microfone travado: quem recusa é o servidor de mídia, não a tela dele.
  */
-export async function turmaToken(roomId: string, role: TurmaRole, name: string, micsLocked: boolean): Promise<string> {
+export async function turmaToken(
+  roomId: string,
+  role: TurmaRole,
+  name: string,
+  student: { identity: string; micLocked: boolean } | null,
+): Promise<string> {
   const server = turmaServer();
   if (!server) throw new Error("LIVEKIT_URL / LIVEKIT_SECRET ausentes no ambiente.");
   const professor = role === "professor";
+  if (professor === Boolean(student)) throw new Error("Papel e vaga não combinam.");
   const at = new AccessToken(API_KEY, server.secret, {
-    identity: `${professor ? TURMA_PROFESSOR : "aluno-"}${randomBytes(6).toString("hex")}`,
+    identity: student?.identity ?? `${TURMA_PROFESSOR}${randomBytes(6).toString("hex")}`,
     name,
-    ttl: "10m",
+    ttl: "1m",
   });
   at.addGrant({
     roomJoin: true,
@@ -46,7 +71,7 @@ export async function turmaToken(roomId: string, role: TurmaRole, name: string, 
     canUpdateOwnMetadata: true,
     canPublishSources: professor
       ? [...STUDENT_SOURCES, TrackSource.SCREEN_SHARE, TrackSource.SCREEN_SHARE_AUDIO]
-      : studentSources(micsLocked),
+      : studentSources(student?.micLocked ?? true),
   });
   return at.toJwt();
 }
@@ -54,8 +79,13 @@ export async function turmaToken(roomId: string, role: TurmaRole, name: string, 
 function rooms(): RoomServiceClient {
   const server = turmaServer();
   if (!server) throw new Error("LIVEKIT_URL / LIVEKIT_SECRET ausentes no ambiente.");
-  return new RoomServiceClient(server.url.replace(/^ws/, "http"), API_KEY, server.secret);
+  return new RoomServiceClient(server.url.replace(/^ws/, "http"), API_KEY, server.secret, { requestTimeout: 10 });
 }
+
+/** "Não existe" no servidor de mídia = já saiu, ou a aula nem abriu. O resto é falha de verdade. */
+const goneIsFine = (err: unknown) => {
+  if (!(err instanceof ServerError) || (err.code !== "not_found" && err.status !== 404)) throw err;
+};
 
 const setMic = (roomId: string, identity: string, locked: boolean) =>
   rooms().updateParticipant(roomId, identity, {
@@ -70,12 +100,23 @@ const setMic = (roomId: string, identity: string, locked: boolean) =>
 
 /** Trava ou libera o microfone de um aluno. */
 export async function setStudentMic(roomId: string, identity: string, locked: boolean): Promise<void> {
+  await db().execute({
+    sql: `INSERT INTO class_people (room_id, person, mic) VALUES (?, ?, ?)
+          ON CONFLICT (room_id, person) DO UPDATE SET mic = excluded.mic`,
+    args: [roomId, identity, locked ? 0 : 1],
+  });
   await setMic(roomId, identity, locked);
 }
 
 /** Trava ou libera todos. Primeiro o banco: quem entrar durante a troca já recebe a regra nova. */
 export async function setAllMics(roomId: string, locked: boolean): Promise<void> {
-  await db().execute({ sql: "UPDATE classes SET mics_locked = ? WHERE room_id = ?", args: [locked ? 1 : 0, roomId] });
+  await db().batch(
+    [
+      { sql: "UPDATE classes SET mics_locked = ? WHERE room_id = ?", args: [locked ? 1 : 0, roomId] },
+      { sql: "UPDATE class_people SET mic = NULL WHERE room_id = ?", args: [roomId] },
+    ],
+    "write",
+  );
   const live = rooms();
   await live.updateRoomMetadata(roomId, JSON.stringify({ micsLocked: locked }));
   const people = await live.listParticipants(roomId);
@@ -89,11 +130,49 @@ export async function setAllMics(roomId: string, locked: boolean): Promise<void>
 }
 
 export async function removeStudent(roomId: string, identity: string): Promise<void> {
-  await rooms().removeParticipant(roomId, identity);
+  await db().execute({
+    sql: `INSERT INTO class_people (room_id, person, removed) VALUES (?, ?, 1)
+          ON CONFLICT (room_id, person) DO UPDATE SET removed = 1`,
+    args: [roomId, identity],
+  });
+  await rooms().removeParticipant(roomId, identity).catch(goneIsFine);
+}
+
+/**
+ * Aviso assinado do servidor de mídia: alguém entrou. A entrada pode ter sido emitida antes
+ * de o professor travar, remover ou encerrar; aqui vale o que está decidido agora.
+ */
+export async function onTurmaEvent(body: string, signature: string): Promise<boolean> {
+  const server = turmaServer();
+  if (!server) return false;
+  const event = await new WebhookReceiver(API_KEY, server.secret).receive(body, signature).catch(() => null);
+  if (!event) return false;
+  const roomId = event.room?.name ?? "";
+  const person = event.participant;
+  // Só salas do app: o teste de carga usa outros nomes.
+  if (event.event !== "participant_joined" || !person || !/^[a-z2-9]{10}$/.test(roomId)) return true;
+  const professor = person.identity.startsWith(TURMA_PROFESSOR);
+  let locked = !(person.permission?.canPublishSources ?? []).includes(TrackSource.MICROPHONE);
+  for (;;) {
+    const rule = await studentRule(roomId, person.identity);
+    if (!rule) {
+      await rooms().deleteRoom(roomId).catch(goneIsFine);
+      return true;
+    }
+    if (professor) return true;
+    if (rule.removed) {
+      await rooms().removeParticipant(roomId, person.identity).catch(goneIsFine);
+      return true;
+    }
+    // Repete até o servidor de mídia e o banco dizerem o mesmo.
+    if (rule.micLocked === locked) return true;
+    await setMic(roomId, person.identity, rule.micLocked).catch(goneIsFine);
+    locked = rule.micLocked;
+  }
 }
 
 /** Tira todo mundo e fecha. Sala que ninguém abriu não existe no servidor: não é erro. */
 export async function closeTurma(roomId: string): Promise<void> {
   if (!turmaServer()) return;
-  await rooms().deleteRoom(roomId).catch(() => undefined);
+  await rooms().deleteRoom(roomId).catch(goneIsFine);
 }

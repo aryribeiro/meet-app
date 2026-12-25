@@ -30,6 +30,13 @@ function Video({ track, contain = false, mirror = false }: { track: Track; conta
   );
 }
 
+/** Vem da identidade dada pelo servidor: um aluno com o nome "Professora" não ganha o selo. */
+const ProfessorBadge = () => (
+  <span data-professor-badge className="mr-1 rounded bg-[color:var(--color-brand)] px-1 text-[0.7rem] font-semibold text-white">
+    Professor
+  </span>
+);
+
 function PersonTile({
   p,
   mirror,
@@ -60,6 +67,7 @@ function PersonTile({
         className={`absolute inset-x-0 bottom-0 flex items-center gap-1 bg-black/60 px-2 ${big ? "py-1 text-sm" : "py-0.5 text-xs"}`}
       >
         <span className="min-w-0 truncate">
+          {p.professor && <ProfessorBadge />}
           {p.name}
           {p.me ? " (você)" : ""}
         </span>
@@ -137,6 +145,7 @@ function Chat({ messages, onSend }: { messages: TurmaMessage[]; onSend: (text: s
         )}
         {messages.map((m) => (
           <li key={m.id} data-turma-msg className="break-words">
+            {m.professor && <ProfessorBadge />}
             <strong className={m.mine ? "text-[color:var(--color-brand)]" : ""}>{m.from}:</strong>{" "}
             <span className="whitespace-pre-wrap">{m.text}</span>
           </li>
@@ -271,7 +280,7 @@ export function TurmaScreen({
           disabled={busy}
           title={`Tirar ${p.name} da aula`}
           aria-label={`Tirar ${p.name} da aula`}
-          onClick={() => window.confirm(`Tirar ${p.name} da aula?`) && void control("remover", p.id)}
+          onClick={() => window.confirm(`Tirar ${p.name} da aula? Neste navegador, a pessoa não entra mais nesta aula.`) && void control("remover", p.id)}
           className="rounded bg-black/70 px-1.5 py-0.5 text-sm hover:bg-black"
         >
           ✕
