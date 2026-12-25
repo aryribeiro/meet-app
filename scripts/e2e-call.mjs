@@ -437,6 +437,61 @@ async function main() {
     await guest.getByRole("button", { name: "Parar de apresentar" }).click();
     await host.locator('[data-tile="screen-remote"]').waitFor({ state: "detached", timeout: 10000 });
 
+    // FLUIDEZ: tela 1080p com texto rolando, pelo botão de verdade. A captura falsa
+    // obedece ao que o app pede (quadros por segundo e tamanho).
+    await host.evaluate(() => {
+      navigator.mediaDevices.getDisplayMedia = async ({ video }) => {
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.min(1920, video.width?.max ?? 2560);
+        canvas.height = Math.min(1080, video.height?.max ?? 1440);
+        const ctx = canvas.getContext("2d");
+        const doc = new OffscreenCanvas(canvas.width, canvas.height * 2);
+        const d = doc.getContext("2d");
+        d.fillStyle = "#fff";
+        d.fillRect(0, 0, doc.width, doc.height);
+        d.fillStyle = "#222";
+        d.font = "16px Arial";
+        for (let y = 20; y < doc.height; y += 22) d.fillText(`${y} ${"texto pequeno e legível na tela ".repeat(9)}`, 20, y);
+        const paint = () => {
+          if (track.readyState === "ended") return;
+          ctx.drawImage(doc, 0, -Math.round(performance.now() * 0.25) % canvas.height);
+          requestAnimationFrame(paint);
+        };
+        const stream = canvas.captureStream(video.frameRate.ideal);
+        const track = stream.getVideoTracks()[0];
+        paint();
+        return stream;
+      };
+    });
+    await host.getByRole("button", { name: /Apresentar/ }).click();
+    await guest.locator('[data-tile="screen-remote"] video').waitFor({ timeout: 15000 });
+    await guest.waitForTimeout(6000); // a estimativa de rede sobe aos poucos
+    const flow = await guest.evaluate(async () => {
+      const v = document.querySelector('[data-tile="screen-remote"] video');
+      const a = v.getVideoPlaybackQuality().totalVideoFrames;
+      const t = performance.now();
+      await new Promise((r) => setTimeout(r, 5000));
+      const fps = (v.getVideoPlaybackQuality().totalVideoFrames - a) / ((performance.now() - t) / 1000);
+      return { fps: Math.round(fps * 10) / 10, w: v.videoWidth, h: v.videoHeight };
+    });
+    check("tela: texto rolando em 1080p chega com 20 quadros por segundo ou mais", flow.fps >= 20 && flow.h === 1080, JSON.stringify(flow));
+    console.log(`  tela no convidado: ${flow.w}x${flow.h} a ${flow.fps} fps`);
+    const during = await encodings(host);
+    check(
+      "tela: câmera vira miniatura (360p) e cede internet para a tela",
+      during.video?.scale === 2 && during.video?.maxBitrate === 300000,
+      JSON.stringify(during),
+    );
+    await host.getByRole("button", { name: "Parar de apresentar" }).click();
+    await guest.locator('[data-tile="screen-remote"]').waitFor({ state: "detached", timeout: 10000 });
+    await host.waitForTimeout(500);
+    const after = await encodings(host);
+    check(
+      "tela: ao parar, a câmera volta para HD",
+      after.video?.scale === 1 && after.video?.maxBitrate === 1200000,
+      JSON.stringify(after),
+    );
+
     // Depois de renegociar, o polling de sinalização tem de voltar a DORMIR nos
     // dois lados (contrato: nunca polling infinito consumindo o free tier).
     let pollingHost = true;

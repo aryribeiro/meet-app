@@ -111,13 +111,22 @@ export const AVATAR_MAX_SIDE = 256;
 /** Teto de bitrate da TELA por degrau da escada. A tela nunca perde resolução
  *  (texto a 360p é ilegível); perde bitrate e quadros por segundo. */
 export const SCREEN_MAX_BITRATE: Record<QualityTier, number> = {
-  0: 1_500_000,
-  1: 800_000,
-  2: 300_000,
+  0: 2_500_000,
+  1: 1_000_000,
+  2: 400_000,
   3: 150_000,
 };
-/** Quadros por segundo pedidos na captura de tela (conteúdo estático não precisa de 30). */
-export const SCREEN_FRAME_RATE = 15;
+/** Captura da tela: 30 quadros por segundo (rolagem e mouse fluidos), até 1080p.
+ *  Monitor maior que isso é reduzido: 4K custaria 4× o processamento e a internet. */
+export const SCREEN_FRAME_RATE = 30;
+export const SCREEN_MAX_WIDTH = 1920;
+export const SCREEN_MAX_HEIGHT = 1080;
+/** Codecs da tela, do melhor para o mais compatível. Medido em 25/12/2026 pelo relay
+ *  (scripts/screen-bench.mjs), texto rolando em 1080p: AV1 29 fps com 0,9 Mbps;
+ *  VP9 26 fps com 3,0 Mbps; VP8, o padrão do navegador, 29 fps com 3,2 Mbps. */
+export const SCREEN_CODECS: readonly string[] = ["video/AV1", "video/VP9", "video/VP8"];
+/** Teto da câmera de quem apresenta: ela aparece em miniatura e cede internet para a tela. */
+export const CAMERA_WHILE_SCREEN_BITRATE = 300_000;
 
 // ——— Webchat (texto puro pelo DataChannel; efêmero, nunca persistido) ———
 

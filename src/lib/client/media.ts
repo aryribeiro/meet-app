@@ -6,7 +6,9 @@ export type { LimitReason, QualitySample } from "@/lib/shared/ladder";
 import {
   AUDIO_BITRATE_DEGRADED,
   AUDIO_BITRATE_NORMAL,
+  CAMERA_WHILE_SCREEN_BITRATE,
   MIN_DELTA_PACKETS,
+  SCREEN_CODECS,
   SCREEN_MAX_BITRATE,
   STATS_INTERVAL_MS,
   VIDEO_MAX_BITRATE,
@@ -153,7 +155,8 @@ async function setEncoding(
  * Aplica o perfil de um degrau nos senders. `wantCam` = intenção do usuário
  * (câmera ligada); o degrau só pode DESLIGAR o vídeo, nunca ligar contra a vontade.
  * `screenTrack` (apresentação de tela) tem perfil próprio: só o teto de bitrate
- * cai com o degrau — a resolução nunca (texto a 360p é ilegível).
+ * cai com o degrau — a resolução nunca (texto a 360p é ilegível). Enquanto ela
+ * existe, a câmera vai em miniatura.
  */
 export async function applyTierProfile(
   pc: RTCPeerConnection,
@@ -171,12 +174,30 @@ export async function applyTierProfile(
       await setEncoding(sender, { maxBitrate: SCREEN_MAX_BITRATE[tier], scaleResolutionDownBy: 1 });
     } else if (kind === "video") {
       await setEncoding(sender, {
-        maxBitrate: profile.videoMaxBitrate,
-        scaleResolutionDownBy: profile.videoScale,
+        maxBitrate: screenTrack
+          ? Math.min(profile.videoMaxBitrate, CAMERA_WHILE_SCREEN_BITRATE)
+          : profile.videoMaxBitrate,
+        scaleResolutionDownBy: screenTrack ? VIDEO_SD_SCALE : profile.videoScale,
       });
     } else if (kind === "audio") {
       await setEncoding(sender, { maxBitrate: profile.audioMaxBitrate });
     }
+  }
+}
+
+/** Põe os codecs melhores para tela na frente; o outro lado escolhe o primeiro que souber. */
+export function preferScreenCodecs(pc: RTCPeerConnection, sender: RTCRtpSender): void {
+  const transceiver = pc.getTransceivers().find((t) => t.sender === sender);
+  const codecs = RTCRtpReceiver.getCapabilities?.("video")?.codecs;
+  if (!transceiver?.setCodecPreferences || !codecs) return;
+  const rank = (mime: string) => {
+    const i = SCREEN_CODECS.indexOf(mime);
+    return i < 0 ? SCREEN_CODECS.length : i;
+  };
+  try {
+    transceiver.setCodecPreferences([...codecs].sort((a, b) => rank(a.mimeType) - rank(b.mimeType)));
+  } catch {
+    // navegador recusou a ordem: segue com o codec padrão dele
   }
 }
 

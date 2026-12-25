@@ -17,11 +17,14 @@ import {
   TIER_PROFILES,
   applyTierProfile,
   isQualityTier,
+  preferScreenCodecs,
   type SendReport,
 } from "./media";
 import {
   CHAT_MAX_MESSAGES,
   SCREEN_FRAME_RATE,
+  SCREEN_MAX_HEIGHT,
+  SCREEN_MAX_WIDTH,
   TIER_AUDIO_HD,
   TIER_HD,
   type QualityTier,
@@ -588,6 +591,7 @@ export function useWebRTCCall(args: UseWebRTCCallArgs): UseWebRTCCallResult {
         let video: { scale: number | undefined; maxBitrate: number | undefined } | null = null;
         let audio: { maxBitrate: number | undefined } | null = null;
         for (const s of pc.getSenders()) {
+          if (s === screenSenderRef.current) continue;
           const enc = s.getParameters().encodings?.[0];
           if (s.track?.kind === "video") {
             video = { scale: enc?.scaleResolutionDownBy, maxBitrate: enc?.maxBitrate };
@@ -696,8 +700,17 @@ export function useWebRTCCall(args: UseWebRTCCallArgs): UseWebRTCCallResult {
     }
     track.stop();
     monitorRef.current?.setScreenTrackId(null);
+    // A câmera deixa de ser miniatura e volta ao perfil do degrau atual.
+    if (pcRef.current) {
+      void applyTierProfile(
+        pcRef.current,
+        args.localStream,
+        monitorRef.current?.tier ?? TIER_HD,
+        wantCamRef.current,
+      );
+    }
     setLocalScreenStream(null);
-  }, []);
+  }, [args.localStream]);
 
   const startScreenShare = useCallback(
     async (given?: MediaStream): Promise<boolean> => {
@@ -707,7 +720,11 @@ export function useWebRTCCall(args: UseWebRTCCallArgs): UseWebRTCCallResult {
       if (!stream) {
         try {
           stream = await navigator.mediaDevices.getDisplayMedia({
-            video: { frameRate: { ideal: SCREEN_FRAME_RATE, max: 30 } },
+            video: {
+              frameRate: { ideal: SCREEN_FRAME_RATE, max: SCREEN_FRAME_RATE },
+              width: { max: SCREEN_MAX_WIDTH },
+              height: { max: SCREEN_MAX_HEIGHT },
+            },
             audio: false,
           });
         } catch {
@@ -727,6 +744,7 @@ export function useWebRTCCall(args: UseWebRTCCallArgs): UseWebRTCCallResult {
       // Anunciar ANTES do track: o outro lado casa o id no ontrack.
       channelRef.current?.send("screen", { on: true, streamId: stream.id } satisfies ScreenPayload);
       screenSenderRef.current = pc.addTrack(track, stream);
+      preferScreenCodecs(pc, screenSenderRef.current);
       monitorRef.current?.setScreenTrackId(track.id);
       void applyTierProfile(
         pc,
