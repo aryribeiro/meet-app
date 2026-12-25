@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Deixa o servidor pequeno pedindo a máquina ARM gratuita (2 OCPU, 12 GB) até sair vaga.
+# Deixa o servidor pequeno pedindo as máquinas gratuitas que faltam, até sair vaga: a
+# reserva do relay (meet-relay-2) e a ARM de 2 OCPU e 12 GB (meet-turma).
+# Quando a reserva sair, `criar.sh meet-relay-2` dá o endereço fixo a ela.
 # Rode depois de criar.sh. Pode rodar de novo. `pedir-a1.sh estado` mostra como está;
 # `pedir-a1.sh encerrar` para os pedidos e retira a permissão.
 set -euo pipefail
@@ -30,9 +32,10 @@ COMP=$(o iam compartment list -c "$TENANCY" --all | achar "$NOME")
 VM=$(o compute instance list -c "$COMP" --all | achar "$NOME")
 SUB=$(o network subnet list -c "$COMP" --all | achar "$NOME")
 AD=$(o iam availability-domain list -c "$TENANCY" | jq -r '.data[0].name')
-IMAGEM=$(o compute image list -c "$TENANCY" --operating-system "Canonical Ubuntu" --operating-system-version "24.04" \
-  --shape VM.Standard.A1.Flex --sort-by TIMECREATED --sort-order DESC --limit 1 | jq -r '.data[0].id')
-[ -n "$COMP" ] && [ -n "$VM" ] && [ -n "$SUB" ] && [ -n "$IMAGEM" ]
+imagem() { o compute image list -c "$TENANCY" --operating-system "Canonical Ubuntu" --operating-system-version "24.04" \
+  --shape "$1" --sort-by TIMECREATED --sort-order DESC --limit 1 | jq -r '.data[0].id'; }
+IMG_ARM=$(imagem VM.Standard.A1.Flex) IMG_MICRO=$(imagem VM.Standard.E2.1.Micro)
+[ -n "$COMP" ] && [ -n "$VM" ] && [ -n "$SUB" ] && [ -n "$IMG_ARM" ] && [ -n "$IMG_MICRO" ]
 
 echo "1/3 permissão: só esta máquina, só neste compartimento"
 G=$(o iam dynamic-group list -c "$TENANCY" --all | achar "$GRUPO")
@@ -55,8 +58,10 @@ fi
 echo "2/3 instalação no servidor"
 AQUI=$(cd "$(dirname "$0")" && pwd)
 servidor 'sudo mkdir -p /var/lib/pedir-a1 && sudo tee /var/lib/pedir-a1/pedir.py > /dev/null' < "$AQUI/pedir-a1.py"
-jq -n --arg c "$COMP" --arg s "$SUB" --arg a "$AD" --arg i "$IMAGEM" --arg k "$(cat "$HOME/.ssh/meet_relay.pub")" \
-  '{name:"meet-turma", shape:"VM.Standard.A1.Flex", ocpus:2, memory:12, compartment:$c, subnet:$s, ad:$a, image:$i, ssh:$k}' |
+jq -n --arg c "$COMP" --arg s "$SUB" --arg a "$AD" --arg arm "$IMG_ARM" --arg micro "$IMG_MICRO" --arg k "$(cat "$HOME/.ssh/meet_relay.pub")" \
+  '{compartment:$c, subnet:$s, ad:$a, ssh:$k, maquinas:[
+     {name:"meet-relay-2", shape:"VM.Standard.E2.1.Micro", gratuitas:2, ip:false, image:$micro},
+     {name:"meet-turma", shape:"VM.Standard.A1.Flex", gratuitas:1, ip:true, ocpus:2, memory:12, image:$arm}]}' |
   servidor 'sudo tee /var/lib/pedir-a1/config.json > /dev/null'
 servidor 'sudo bash -s' <<'REMOTO'
 set -euo pipefail
@@ -65,7 +70,7 @@ export DEBIAN_FRONTEND=noninteractive
 /opt/oci/bin/pip -q install oci
 cat > /etc/systemd/system/pedir-a1.service <<'U'
 [Unit]
-Description=Pede a maquina ARM gratuita
+Description=Pede as maquinas gratuitas que faltam
 After=network-online.target
 [Service]
 Type=oneshot

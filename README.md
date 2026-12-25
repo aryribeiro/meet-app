@@ -247,8 +247,8 @@ O relay recusa redes internas e o serviço de metadados da nuvem.
   `instalar-coturn.sh meet-relay-2`) e acrescente os endereços dela em `TURN_URL`; o
   segredo é o mesmo. O navegador recebe os dois e usa o que estiver vivo. As duas ficam
   na mesma região: se São Paulo inteira cair, só as chamadas com caminho direto seguem.
-- **Máquina maior:** `bash infra/oracle/pedir-a1.sh` deixa o servidor pedindo a ARM
-  gratuita (2 OCPU, 12 GB) até sair vaga; `estado` mostra como está, `encerrar` para.
+- **Sem vaga na Oracle:** `bash infra/oracle/pedir-a1.sh` deixa o servidor pedindo as
+  máquinas gratuitas que faltam, a reserva e a ARM (2 OCPU, 12 GB), até sair vaga; `estado` mostra como está, `encerrar` para.
 - **Ociosidade:** a Oracle pode recolher máquinas gratuitas paradas por 7 dias.
   Se acontecer, rode os dois roteiros de novo e confira se o IP mudou; chamadas
   com caminho direto continuam funcionando sem o relay.
