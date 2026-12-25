@@ -4,6 +4,7 @@
 //
 //   BASE_URL=https://... node scripts/relay-drop.mjs     (precisa do SSH de infra/oracle)
 //   ATRASO=2500  segura cada proposta de conexão esse tempo (ms), como uma rede ruim
+//   VOLTA=25     religa o relay próprio após esses segundos: prova a volta sem gastar a reserva
 //   DETALHE=1    mostra a linha do tempo mesmo quando dá certo
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -99,12 +100,17 @@ try {
   server("sudo systemctl stop coturn");
   const t0 = Date.now();
   let back = null;
+  let down = true;
   while (Date.now() - t0 < 90000 && !back) {
     await host.waitForTimeout(500);
+    if (down && process.env.VOLTA && Date.now() - t0 > Number(process.env.VOLTA) * 1000) {
+      server("sudo systemctl start coturn");
+      down = false;
+    }
     const [h, g] = await Promise.all([relayOf(host), relayOf(guest)]);
-    if ([h, g].every((s) => s.state === "connected" && s.url && !s.url.includes(ip))) back = h;
+    if ([h, g].every((s) => s.state === "connected" && s.url && (!down || !s.url.includes(ip)))) back = h;
   }
-  check(`relay caiu: a chamada voltou sozinha pela reserva em ${Math.round((Date.now() - t0) / 1000)} s`, Boolean(back), JSON.stringify(await relayOf(host)));
+  check(`relay caiu: a chamada voltou sozinha ${down ? "pela reserva" : "pelo relay religado"} em ${Math.round((Date.now() - t0) / 1000)} s`, Boolean(back), JSON.stringify(await relayOf(host)));
   const video = back ? await Promise.all([videoBack(host), videoBack(guest)]) : [null, null];
   check("vídeo andando de novo nos dois lados", video.every((s) => s !== null), `segundos após conectar: Ana ${video[0]}, Bruno ${video[1]}`);
   if (video.includes(null) || process.env.DETALHE) {

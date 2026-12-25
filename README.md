@@ -184,7 +184,7 @@ primeiro deploy: até lá, quem chegar antes consegue entrar no painel.
 | `RELAY=1 npm run test:e2e` | O mesmo, com **relay-only forçado** — prova o caminho TURN de ponta a ponta |
 | `npm run qa:shots` | Capturas para QA visual: home, espera, conectado (desktop e celular), foto/inicial, badges da escada, chat com arquivo, apresentação, tela cheia |
 | `node scripts/turn-check.mjs` | Cada caminho do relay, com tráfego de verdade: conecta, tempo de ida e volta, perda e vazão |
-| `node scripts/relay-drop.mjs` | Derruba o relay próprio no meio de uma chamada e mede a volta pela reserva |
+| `node scripts/relay-drop.mjs` | Derruba o relay próprio no meio de uma chamada e mede a volta pela reserva; `VOLTA=25` religa e não gasta a cota dela |
 | `node scripts/screen-bench.mjs` | Apresentação de tela pelo relay: quadros que chegam, atraso, consumo e nitidez, por codec |
 | `npm run smoke:prod` | Smoke na URL de produção após o deploy |
 
