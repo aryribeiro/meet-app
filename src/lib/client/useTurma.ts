@@ -102,6 +102,10 @@ export interface TurmaOptions {
   encryptionKey: string;
   stream: MediaStream;
   photo: Blob | null;
+  /** Muda a cada volta depois de uma queda: abre outra ligação com a mesma tela e a mesma câmera. */
+  visit: number;
+  /** A ligação caiu de vez: quem chama pede outra entrada e muda `visit`. */
+  onDrop: () => void;
   onEnd: (title: string, body: string) => void;
 }
 
@@ -139,7 +143,7 @@ export const captionText = (m: TurmaMessage) => (m.file ? `📎 ${m.text}` : wit
 const trimmed = (list: TurmaMessage[]) => list.slice(-CHAT_KEEP);
 
 export function useTurma(opts: TurmaOptions) {
-  const { url, token, professor, encryptionKey, stream, photo } = opts;
+  const { url, token, professor, encryptionKey, stream, photo, visit } = opts;
   const roomRef = useRef<Room | null>(null);
   /** Imagem e som da tela que apresento. Um esquecido, e o navegador segue avisando que ela está compartilhada. */
   const myScreenRef = useRef<MediaStreamTrack[]>([]);
@@ -177,8 +181,22 @@ export function useTurma(opts: TurmaOptions) {
   /** Identidade → endereço da foto escolhida antes de entrar. */
   const profiles = useRef(new Map<string, string>());
   const [notice, setNotice] = useState<string | null>(null);
+  const optsRef = useRef(opts);
+  optsRef.current = opts;
   const onEndRef = useRef(opts.onEnd);
   onEndRef.current = opts.onEnd;
+  /** Microfone como estava antes da queda: quem estava calado volta calado. */
+  const talking = useRef(professor);
+  /** O que a queda interrompeu e só a pessoa pode recomeçar. */
+  const lost = useRef({ screen: false, recording: false });
+  /** Arquivos recebidos. Fora da lista de mensagens: o teto vale mesmo para arquivo cuja mensagem já saiu dela. */
+  const [received] = useState(() =>
+    shelf<string>(TURMA_FILES_KEEP_BYTES, (id, link) => {
+      URL.revokeObjectURL(link);
+      patchFile(id, { status: "expired", url: undefined });
+    }),
+  );
+  useEffect(() => () => received.clear(), [received]);
 
   useEffect(() => {
     const stopAll = () => {
@@ -193,6 +211,18 @@ export function useTurma(opts: TurmaOptions) {
       return;
     }
     let left = false;
+    const returning = visit > 0;
+    const talk = talking.current;
+    if (returning) {
+      // As travas podem ter mudado enquanto a internet estava fora.
+      setMicsLocked(optsRef.current.micsLocked);
+      setEntryLocked(optsRef.current.entryLocked);
+      chatLockedRef.current = optsRef.current.chatLocked;
+      setChatLocked(chatLockedRef.current);
+      // Envio preso na ligação antiga não pode segurar os próximos.
+      sending.current = Promise.resolve();
+      posting.current = Promise.resolve();
+    }
     const keyProvider = new ExternalE2EEKeyProvider();
     const worker = new Worker(new URL("livekit-client/e2ee-worker", import.meta.url));
     const room = new Room({
@@ -211,6 +241,7 @@ export function useTurma(opts: TurmaOptions) {
       timer ??= setTimeout(() => {
         timer = null;
         if (left) return;
+        if (room.state === ConnectionState.Connected) talking.current = room.localParticipant.isMicrophoneEnabled;
         setPeople([room.localParticipant, ...room.remoteParticipants.values()].map((p) => person(p, room, profiles.current.get(p.identity) ?? null)));
         // A biblioteca religa o som ao prender a voz de novo, depois de uma queda.
         applySpeaker(speakerRef.current);
@@ -260,11 +291,6 @@ export function useTurma(opts: TurmaOptions) {
     const showMe = (to?: string) => {
       if (photo && room.remoteParticipants.size > 0) void sendProfile(room, sealRef.current, photo, to).catch(() => undefined);
     };
-    // Fora da lista de mensagens: o teto vale mesmo para arquivo cuja mensagem já saiu dela.
-    const received = shelf<string>(TURMA_FILES_KEEP_BYTES, (id, link) => {
-      URL.revokeObjectURL(link);
-      if (!left) patchFile(id, { status: "expired", url: undefined });
-    });
     // Travado, mensagem e arquivo de convidado não entram na tela de ninguém, venham de onde vierem.
     const mayWrite = (who: Participant | undefined) => !chatLockedRef.current || Boolean(who && isProfessor(who));
     // O admin só recebe de convidado o que veio marcado com @admin.
@@ -382,16 +408,29 @@ export function useTurma(opts: TurmaOptions) {
       )
       .on(RoomEvent.Disconnected, (reason) => {
         if (left) return;
-        stopAll();
+        const presenting = myScreenRef.current.length > 0;
         releaseScreen();
+        const final = [DisconnectReason.ROOM_DELETED, DisconnectReason.PARTICIPANT_REMOVED, DisconnectReason.DUPLICATE_IDENTITY];
+        if (reason === undefined || !final.includes(reason)) {
+          if (presenting) lost.current.screen = true;
+          if (recordingRef.current) {
+            lost.current.recording = true;
+            void recordingRef.current.stop().catch(() => undefined);
+            recordingRef.current = null;
+            setRecordingSince(null);
+          }
+          setMessages((prev) =>
+            prev.map((m) => (m.file?.status === "sending" || m.file?.status === "receiving" ? { ...m, file: { ...m.file, status: "failed" } } : m)),
+          );
+          return optsRef.current.onDrop();
+        }
+        stopAll();
         if (reason === DisconnectReason.ROOM_DELETED) {
           onEndRef.current("Reunião encerrada", "O link desta reunião deixou de funcionar. Até a próxima!");
         } else if (reason === DisconnectReason.PARTICIPANT_REMOVED) {
           onEndRef.current("Você saiu da reunião", "O admin tirou você desta reunião.");
-        } else if (reason === DisconnectReason.DUPLICATE_IDENTITY) {
-          onEndRef.current("A reunião abriu em outra aba", "Você entrou de novo por este navegador. Continue na aba mais recente.");
         } else {
-          onEndRef.current("A conexão com a reunião caiu", "Verifique sua internet e abra o link de novo para voltar.");
+          onEndRef.current("A reunião abriu em outra aba", "Você entrou de novo por este navegador. Continue na aba mais recente.");
         }
       });
 
@@ -421,10 +460,22 @@ export function useTurma(opts: TurmaOptions) {
           });
         }
         // O aluno entra calado; quem dá aula já entra falando.
-        if (professor) await publishMic(room, stream);
+        if (returning) {
+          // Um convidado pode ter perdido a permissão enquanto esteve fora: volta calado.
+          if (talk) await publishMic(room, stream).catch(() => undefined);
+          const { screen, recording } = lost.current;
+          lost.current = { screen: false, recording: false };
+          setNotice(
+            `Você voltou à reunião.${screen ? " Apresente a tela de novo." : ""}${recording ? " A gravação parou na queda e o arquivo foi salvo: clique em Gravar para continuar em outro." : ""}`,
+          );
+        } else if (professor) await publishMic(room, stream);
       } catch {
         if (left) return;
         left = true;
+        if (returning) {
+          void room.disconnect(false);
+          return optsRef.current.onDrop();
+        }
         stopAll();
         void room.disconnect();
         onEndRef.current(
@@ -444,11 +495,10 @@ export function useTurma(opts: TurmaOptions) {
       void room.disconnect();
       worker.terminate();
       for (const el of document.querySelectorAll("[data-turma-audio]")) el.remove();
-      received.clear();
       for (const link of photos.values()) URL.revokeObjectURL(link);
       photos.clear();
     };
-  }, [url, token, professor, encryptionKey, stream, photo, patchFile, releaseScreen]);
+  }, [visit, url, token, professor, encryptionKey, stream, photo, patchFile, releaseScreen, received]);
 
   const toggleMic = useCallback(async () => {
     const room = roomRef.current;

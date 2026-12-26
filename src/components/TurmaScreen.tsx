@@ -516,6 +516,8 @@ export function TurmaScreen({
   session,
   profile,
   encryptionKey,
+  visit,
+  onDrop,
   onEnd,
 }: {
   roomId: string;
@@ -523,10 +525,12 @@ export function TurmaScreen({
   session: TurmaSession;
   profile: PreCallResult;
   encryptionKey: string;
+  visit: number;
+  onDrop: () => void;
   onEnd: (title: string, body: string) => void;
 }) {
   const professor = session.role === "professor";
-  const turma = useTurma({ ...session, professor, encryptionKey, stream: profile.stream, photo: profile.photo, onEnd });
+  const turma = useTurma({ ...session, professor, encryptionKey, stream: profile.stream, photo: profile.photo, visit, onDrop, onEnd });
   const { people, micsLocked, entryLocked, chatLocked, notice, setNotice, recordingSince } = turma;
   const [mirror] = useMirrorPreference();
   const [showClass, setShowClass] = useState(true);
@@ -733,7 +737,7 @@ export function TurmaScreen({
       />
     </div>
   );
-  const link = turma.state === "connecting" ? "Entrando…" : "Reconectando…";
+  const link = turma.state === "connecting" && visit === 0 ? "Entrando…" : "Sua conexão caiu. Voltando para a reunião…";
   const note = "rounded-lg bg-[color:var(--color-panel)] px-4 py-2 text-sm deitado:py-1 deitado:text-xs";
 
   return (

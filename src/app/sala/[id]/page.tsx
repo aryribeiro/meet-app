@@ -3,7 +3,7 @@
 // Página da sala: pré-chamada → chamada → encerramento. O token do anfitrião
 // viaja no FRAGMENTO da URL (#k=...) — o fragmento nunca é enviado ao servidor,
 // então não aparece em logs de acesso.
-import { use, useCallback, useEffect, useMemo, useState } from "react";
+import { use, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -11,6 +11,7 @@ import { PreCall, type PreCallResult } from "@/components/PreCall";
 import { CallScreen } from "@/components/CallScreen";
 import { useWebRTCCall } from "@/lib/client/useWebRTCCall";
 import { fetchIceServers } from "@/lib/client/signaling";
+import { waitRetry } from "@/lib/client/retry";
 import { turmaKeyFrom, type TurmaRole } from "@/lib/shared/turma";
 
 // Só quem entra numa turma baixa a parte do servidor de mídia.
@@ -39,12 +40,15 @@ interface JoinedSession {
 }
 
 type PageState =
-  | { phase: "loading" }
+  | { phase: "loading"; retrying?: boolean }
   | { phase: "gone" }
   | { phase: "precall"; info: RoomInfo; relayAvailable: boolean; error: string | null }
   | { phase: "call"; session: JoinedSession }
-  | { phase: "turma"; session: TurmaSession; profile: PreCallResult; key: string }
+  | { phase: "turma"; session: TurmaSession; profile: PreCallResult; key: string; visit: number }
   | { phase: "turma-end"; title: string; body: string };
+
+/** Ligação que durou mais que isto antes de cair: a espera entre tentativas recomeça do início. */
+const STEADY_MS = 60_000;
 
 /** Código desta vaga na aula, só neste navegador: recarregar a página não cria outro aluno. */
 function turmaDevice(roomId: string): string {
@@ -190,26 +194,86 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
     const match = window.location.hash.match(/k=([0-9a-f]{64})/);
     if (match?.[1]) setHostToken(match[1]);
 
-    Promise.all([
-      fetch(`/api/rooms/${id}`, { cache: "no-store" }),
-      fetch("/api/ice", { cache: "no-store" }),
-    ])
-      .then(async ([roomRes, iceRes]) => {
-        if (!roomRes.ok) {
-          setState({ phase: "gone" });
+    let left = false;
+    void (async () => {
+      // Só o servidor diz que o link acabou. Sem internet ou com o servidor falhando, tenta de novo.
+      for (let attempt = 0; !left; attempt++) {
+        try {
+          const [roomRes, iceRes] = await Promise.all([
+            fetch(`/api/rooms/${id}`, { cache: "no-store" }),
+            fetch("/api/ice", { cache: "no-store" }),
+          ]);
+          if (left) return;
+          if (roomRes.status === 404) return setState({ phase: "gone" });
+          if (roomRes.ok) {
+            const info = (await roomRes.json()) as RoomInfo;
+            const ice = (await iceRes.json().catch(() => null)) as { relayAvailable?: boolean } | null;
+            return setState({ phase: "precall", info, relayAvailable: Boolean(ice?.relayAvailable), error: null });
+          }
+        } catch {
+          // sem internet
+        }
+        if (left) return;
+        setState({ phase: "loading", retrying: true });
+        await waitRetry(attempt);
+      }
+    })();
+    return () => {
+      left = true;
+    };
+  }, [id]);
+
+  const askSeat = useCallback(
+    async (result: PreCallResult) => {
+      const res = await fetch(`/api/rooms/${id}/turma`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          name: result.name,
+          ...(hostToken
+            ? { token: hostToken }
+            : { aparelho: turmaDevice(id), ...(result.password ? { password: result.password } : {}) }),
+        }),
+      }).catch(() => null);
+      const data = (await res?.json().catch(() => null)) as (TurmaSession & { error?: string }) | null;
+      return { status: res?.status ?? 0, session: res?.ok && data?.token ? data : null, error: data?.error };
+    },
+    [hostToken, id],
+  );
+
+  /** Muda quando a pessoa sai ou a reunião acaba: a volta em andamento desiste. */
+  const stay = useRef(0);
+  const back = useRef({ at: 0, attempt: 0 });
+  useEffect(() => () => void stay.current++, []);
+  const endTurma = useCallback((title: string, body: string) => {
+    stay.current++;
+    setState({ phase: "turma-end", title, body });
+  }, []);
+  /** A ligação caiu: pede outra entrada até conseguir, com a tela, a câmera e as mensagens no lugar. */
+  const comeBack = useCallback(
+    async (profile: PreCallResult) => {
+      const mine = stay.current;
+      if (Date.now() - back.current.at > STEADY_MS) back.current.attempt = 0;
+      for (;;) {
+        await waitRetry(back.current.attempt++);
+        if (stay.current !== mine) return;
+        const { status, session, error } = await askSeat(profile);
+        if (stay.current !== mine) return;
+        if (session) {
+          back.current.at = Date.now();
+          setState((prev) => (prev.phase === "turma" ? { ...prev, session, visit: prev.visit + 1 } : prev));
           return;
         }
-        const info = (await roomRes.json()) as RoomInfo;
-        const ice = (await iceRes.json().catch(() => null)) as { relayAvailable?: boolean } | null;
-        setState({
-          phase: "precall",
-          info,
-          relayAvailable: Boolean(ice?.relayAvailable),
-          error: null,
-        });
-      })
-      .catch(() => setState({ phase: "gone" }));
-  }, [id]);
+        if (status >= 400 && status < 500 && status !== 408 && status !== 429) {
+          for (const t of profile.stream.getTracks()) t.stop();
+          if (status === 404) endTurma("Reunião encerrada", "Ela terminou enquanto você estava sem conexão.");
+          else endTurma("Você saiu da reunião", error ?? "Não foi possível voltar. Abra o link de novo.");
+          return;
+        }
+      }
+    },
+    [askSeat, endTurma],
+  );
 
   const handleJoin = useCallback(
     async (result: PreCallResult) => {
@@ -222,22 +286,13 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
           showError("O link está incompleto. Copie de novo o link inteiro que o admin enviou.");
           return;
         }
-        const res = await fetch(`/api/rooms/${id}/turma`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            name: result.name,
-            ...(hostToken
-              ? { token: hostToken }
-              : { aparelho: turmaDevice(id), ...(result.password ? { password: result.password } : {}) }),
-          }),
-        }).catch(() => null);
-        const data = (await res?.json().catch(() => null)) as (TurmaSession & { error?: string }) | null;
-        if (!res?.ok || !data?.token) {
-          showError(data?.error ?? "Não foi possível entrar. Tente de novo.");
+        const { session, error } = await askSeat(result);
+        if (!session) {
+          showError(error ?? "Não foi possível entrar. Tente de novo.");
           return;
         }
-        setState({ phase: "turma", session: data, profile: result, key });
+        back.current = { at: Date.now(), attempt: 0 };
+        setState({ phase: "turma", session, profile: result, key, visit: 0 });
         return;
       }
 
@@ -299,12 +354,13 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
       }
       await enter("guest", data.guestToken);
     },
-    [hostToken, id, turma],
+    [askSeat, hostToken, id, turma],
   );
 
   if (state.phase === "loading") {
     return (
-      <main className="flex min-h-dvh items-center justify-center">
+      <main className="flex min-h-dvh flex-col items-center justify-center gap-4 p-6 text-center">
+        {state.retrying && <p role="status">Não conseguimos falar com o servidor. Verifique sua internet: estamos tentando de novo.</p>}
         <div className="h-10 w-10 animate-spin rounded-full border-4 border-[color:var(--color-line)] border-t-[color:var(--color-brand)]" />
       </main>
     );
@@ -326,7 +382,9 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
         session={state.session}
         profile={state.profile}
         encryptionKey={state.key}
-        onEnd={(title, body) => setState({ phase: "turma-end", title, body })}
+        visit={state.visit}
+        onDrop={() => void comeBack(state.profile)}
+        onEnd={endTurma}
       />
     );
   }

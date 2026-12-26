@@ -1,4 +1,5 @@
 // Regras puras do modo turma: nome mostrado e tamanho declarado no JPEG.
+import { backoff } from "../src/lib/shared/backoff.ts";
 import { check, summary } from "./_helpers.mjs";
 import { FACE_MAX_CHARS, callsAdmin, captionsAt, facePhoto, jpegSize, recordLayout, screenCapture, screenSend, shelf, shownName, turmaSeal, withoutCall, wrapLines } from "../src/lib/shared/turma.ts";
 
@@ -91,5 +92,9 @@ check("@admin: a legenda sai sem a marca do começo", withoutCall("@admin, tudo 
 
 const seals = await Promise.all(["a".repeat(64), "a".repeat(64), "b".repeat(64)].map(turmaSeal));
 check("selo: igual para a mesma chave, outro para outra, e não revela a chave", seals[0] === seals[1] && seals[0] !== seals[2] && !seals[0].includes("aaaa"));
+
+const waits = (r) => [0, 1, 2, 3, 4, 9].map((n) => backoff(n, 1000, 15_000, () => r)).join();
+check("nova tentativa: dobra até o teto, com metade sorteada", waits(0) === "500,1000,2000,4000,7500,7500" && waits(1) === "1000,2000,4000,8000,15000,15000", `${waits(0)} | ${waits(1)}`);
+check("nova tentativa: duas pessoas não esperam o mesmo tempo", new Set(Array.from({ length: 10 }, () => backoff(3))).size > 5);
 
 summary("Regras da turma");

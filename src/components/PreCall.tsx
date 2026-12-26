@@ -225,7 +225,7 @@ export function PreCall({
           </div>
           <span className="block text-xs text-[color:var(--color-ink-dim)]">
             {turma
-              ? "Só quem está na reunião vê. Fica guardada neste navegador por 30 dias."
+              ? "Só quem está na reunião vê. Se o admin gravar, pode aparecer ao lado do que você escrever a ele. Fica guardada neste navegador por 30 dias."
               : "Sua foto vai direto para o outro participante — nunca para nossos servidores."}
           </span>
         </label>

@@ -6,15 +6,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Footer } from "@/components/Footer";
-
-interface CreatedRoom {
-  roomId: string;
-  hostToken: string;
-  requiresPassword: boolean;
-  turma: boolean;
-  /** Chave da aula: nasce neste navegador e só existe nos links. */
-  key: string;
-}
+import { keepMeeting, openMeeting, type CreatedRoom } from "@/lib/client/openMeeting";
 
 const SESSION_KEY = "meet-operator-session";
 
@@ -26,6 +18,8 @@ export default function PanelPage() {
   const [roomPassword, setRoomPassword] = useState("");
   const [turma, setTurma] = useState(false);
   const [created, setCreated] = useState<CreatedRoom | null>(null);
+  /** O cartão mostra uma reunião de antes, achada ao abrir o painel. */
+  const [found, setFound] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [copiedWhich, setCopiedWhich] = useState<"host" | "guest" | null>(null);
@@ -38,6 +32,22 @@ export default function PanelPage() {
       // storage bloqueado — segue deslogado
     }
   }, []);
+
+  // Caiu a energia ou fechou a aba: a reunião que continua aberta volta para a tela.
+  useEffect(() => {
+    if (!session || mustChange) return;
+    let left = false;
+    void openMeeting().then((room) => {
+      if (left || !room) return;
+      setCreated((now) => {
+        if (!now) setFound(true);
+        return now ?? room;
+      });
+    });
+    return () => {
+      left = true;
+    };
+  }, [session, mustChange]);
 
   const login = useCallback(async () => {
     setBusy(true);
@@ -96,6 +106,7 @@ export default function PanelPage() {
     setBusy(true);
     setMessage(null);
     setCreated(null);
+    setFound(false);
     try {
       const res = await fetch("/api/rooms", {
         method: "POST",
@@ -121,7 +132,15 @@ export default function PanelPage() {
         return;
       }
       const bytes = crypto.getRandomValues(new Uint8Array(32));
-      setCreated({ ...data, key: Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("") });
+      const room: CreatedRoom = {
+        roomId: data.roomId,
+        hostToken: data.hostToken,
+        requiresPassword: data.requiresPassword,
+        turma: data.turma,
+        key: Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join(""),
+      };
+      keepMeeting(room);
+      setCreated(room);
       setRoomPassword("");
     } finally {
       setBusy(false);
@@ -253,6 +272,11 @@ export default function PanelPage() {
 
               {created && (
                 <div className="space-y-3 border-t border-[color:var(--color-line)] pt-4 text-sm">
+                  {found && (
+                    <p role="status" className="rounded-lg border border-[color:var(--color-ok)] px-3 py-2">
+                      Sua última reunião continua aberta. Clique em Entrar para voltar a ela.
+                    </p>
+                  )}
                   <div className="space-y-1">
                     <p className="font-semibold">
                       {created.turma ? "Sala do admin (o link serve para dois admins):" : "Sua sala:"}
