@@ -14,15 +14,29 @@ export function turmaServer(): { url: string; secret: string } | null {
 }
 
 /** A sala é de turma? Devolve o que o professor travou; null = não é. */
-export async function turmaState(roomId: string): Promise<{ micsLocked: boolean; entryLocked: boolean } | null> {
-  const res = await db().execute({ sql: "SELECT mics_locked, entry_locked FROM classes WHERE room_id = ?", args: [roomId] });
+export async function turmaState(roomId: string): Promise<{ micsLocked: boolean; entryLocked: boolean; chatLocked: boolean } | null> {
+  const res = await db().execute({ sql: "SELECT mics_locked, entry_locked, chat_locked FROM classes WHERE room_id = ?", args: [roomId] });
   const row = res.rows[0];
-  return row ? { micsLocked: Number(row["mics_locked"]) === 1, entryLocked: Number(row["entry_locked"]) === 1 } : null;
+  if (!row) return null;
+  return {
+    micsLocked: Number(row["mics_locked"]) === 1,
+    entryLocked: Number(row["entry_locked"]) === 1,
+    chatLocked: Number(row["chat_locked"]) === 1,
+  };
 }
 
 /** Todas as telas ficam sabendo o que está travado. */
 async function announce(roomId: string): Promise<void> {
   await rooms().updateRoomMetadata(roomId, JSON.stringify(await turmaState(roomId)));
+}
+
+/**
+ * Trava ou libera as mensagens dos convidados. Quem faz valer é quem recebe: o servidor de mídia
+ * só sabe bloquear todos os dados de uma pessoa, e a foto do grupo vai pelo mesmo caminho.
+ */
+export async function setChatLock(roomId: string, locked: boolean): Promise<void> {
+  await db().execute({ sql: "UPDATE classes SET chat_locked = ? WHERE room_id = ?", args: [locked ? 1 : 0, roomId] });
+  await announce(roomId);
 }
 
 /**

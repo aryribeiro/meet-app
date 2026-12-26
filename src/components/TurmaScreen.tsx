@@ -249,6 +249,7 @@ function Chat({
   className,
   messages,
   focus,
+  locked,
   onSend,
   onSendFile,
   onNotice,
@@ -259,6 +260,8 @@ function Chat({
   messages: TurmaMessage[];
   /** Abre com o cursor no campo. */
   focus: boolean;
+  /** O admin travou: dá para ler, não para escrever. */
+  locked: boolean;
   onSend: (text: string) => boolean;
   onSendFile: (file: File) => void;
   onNotice: (text: string) => void;
@@ -297,7 +300,9 @@ function Chat({
         className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-3 py-2 text-sm deitado:gap-1 deitado:py-1"
       >
         {messages.length === 0 && (
-          <li className="m-auto text-white/70 deitado:text-xs">Todos da reunião recebem as mensagens e os arquivos (📎 ou Ctrl+V). Nada fica guardado.</li>
+          <li className="m-auto text-white/70 deitado:text-xs">
+            {locked ? "Nenhuma mensagem ainda." : "Todos da reunião recebem as mensagens e os arquivos (📎 ou Ctrl+V). Nada fica guardado."}
+          </li>
         )}
         {messages.map((m) => (
           <li key={m.id} data-turma-msg className="break-words">
@@ -307,6 +312,12 @@ function Chat({
           </li>
         ))}
       </ul>
+      {locked ? (
+        <p role="status" data-turma-chat-locked className="border-t border-white/15 px-3 py-2 text-center text-sm text-white/80 deitado:py-1">
+          🔒 O admin travou o chat.
+        </p>
+      ) : (
+      <>
       {tray}
       <form
         className="flex gap-2 border-t border-white/15 p-2 deitado:p-1"
@@ -357,6 +368,8 @@ function Chat({
           Enviar
         </button>
       </form>
+      </>
+      )}
     </section>
   );
 }
@@ -433,7 +446,7 @@ export function TurmaScreen({
 }) {
   const professor = session.role === "professor";
   const turma = useTurma({ ...session, professor, encryptionKey, stream: profile.stream, onEnd });
-  const { people, micsLocked, entryLocked, notice, setNotice, recordingSince } = turma;
+  const { people, micsLocked, entryLocked, chatLocked, notice, setNotice, recordingSince } = turma;
   const [mirror] = useMirrorPreference();
   const [showClass, setShowClass] = useState(true);
   const [showChat, setShowChat] = useState(false);
@@ -478,7 +491,7 @@ export function TurmaScreen({
     return () => clearTimeout(t);
   }, [notice, setNotice]);
 
-  async function control(acao: "travar" | "liberar" | "trancar" | "destrancar" | "remover", alvo?: string) {
+  async function control(acao: "travar" | "liberar" | "trancar" | "destrancar" | "travar-chat" | "liberar-chat" | "remover", alvo?: string) {
     setBusy(true);
     const res = await fetch(`/api/rooms/${roomId}/turma/controle`, {
       method: "POST",
@@ -614,6 +627,7 @@ export function TurmaScreen({
         }
         messages={turma.messages}
         focus={replying}
+        locked={chatLocked && !professor}
         onSend={turma.sendMessage}
         onSendFile={turma.sendFile}
         onNotice={turma.setNotice}
@@ -803,6 +817,16 @@ export function TurmaScreen({
             alert={micsLocked}
             disabled={busy}
             onClick={() => void control(micsLocked ? "liberar" : "travar")}
+          />
+        )}
+        {professor && (
+          <TextButton
+            icon={chatLocked ? "🔓" : "🤐"}
+            label={chatLocked ? "Liberar chat" : "Travar chat"}
+            title={chatLocked ? "Liberar chat" : "Travar chat"}
+            alert={chatLocked}
+            disabled={busy}
+            onClick={() => void control(chatLocked ? "liberar-chat" : "travar-chat")}
           />
         )}
         {professor && (

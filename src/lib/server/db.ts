@@ -92,7 +92,7 @@ export function ensureSchema(): Promise<void> {
       "write",
     );
     // Colunas que vieram depois das tabelas: na segunda vez elas já existem.
-    for (const column of ["classes ADD COLUMN entry_locked", "class_people ADD COLUMN joined"]) {
+    for (const column of ["classes ADD COLUMN entry_locked", "classes ADD COLUMN chat_locked", "class_people ADD COLUMN joined"]) {
       await c.execute(`ALTER TABLE ${column} INTEGER NOT NULL DEFAULT 0`).catch((err: unknown) => {
         if (!/duplicate column/i.test(String(err))) throw err;
       });

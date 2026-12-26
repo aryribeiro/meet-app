@@ -82,6 +82,7 @@ export interface TurmaOptions {
   professor: boolean;
   micsLocked: boolean;
   entryLocked: boolean;
+  chatLocked: boolean;
   encryptionKey: string;
   stream: MediaStream;
   onEnd: (title: string, body: string) => void;
@@ -124,6 +125,9 @@ export function useTurma(opts: TurmaOptions) {
   const [state, setState] = useState<"connecting" | "connected" | "reconnecting">("connecting");
   const [micsLocked, setMicsLocked] = useState(opts.micsLocked);
   const [entryLocked, setEntryLocked] = useState(opts.entryLocked);
+  /** Na referência também: quem recebe confere na chegada, sem esperar a tela. */
+  const [chatLocked, setChatLocked] = useState(opts.chatLocked);
+  const chatLockedRef = useRef(opts.chatLocked);
   /** Hora do clique da foto da turma (null = nenhuma). */
   const [photoAt, setPhotoAt] = useState<number | null>(null);
   const [recordingSince, setRecordingSince] = useState<number | null>(null);
@@ -207,7 +211,9 @@ export function useTurma(opts: TurmaOptions) {
       URL.revokeObjectURL(link);
       if (!left) patchFile(id, { status: "expired", url: undefined });
     });
-    receiveTurmaFiles(room, () => sealRef.current, {
+    // Travado, mensagem e arquivo de convidado não entram na tela de ninguém, venham de onde vierem.
+    const mayWrite = (who: Participant | undefined) => !chatLockedRef.current || Boolean(who && isProfessor(who));
+    receiveTurmaFiles(room, () => sealRef.current, (id) => mayWrite(room.remoteParticipants.get(id)), {
       start: ({ id, from, name, size }) => {
         const who = room.remoteParticipants.get(from);
         const admin = Boolean(who && isProfessor(who));
@@ -257,9 +263,11 @@ export function useTurma(opts: TurmaOptions) {
       })
       .on(RoomEvent.RoomMetadataChanged, (raw) => {
         try {
-          const meta = JSON.parse(raw) as { micsLocked?: boolean; entryLocked?: boolean };
+          const meta = JSON.parse(raw) as { micsLocked?: boolean; entryLocked?: boolean; chatLocked?: boolean };
           setMicsLocked(meta.micsLocked === true);
           setEntryLocked(meta.entryLocked === true);
+          chatLockedRef.current = meta.chatLocked === true;
+          setChatLocked(chatLockedRef.current);
         } catch {
           // metadado vazio
         }
@@ -270,7 +278,7 @@ export function useTurma(opts: TurmaOptions) {
           const raw = JSON.parse(new TextDecoder().decode(bytes)) as { selo?: unknown } | null;
           if (raw?.selo !== sealRef.current) return;
           if (topic === PHOTO_TOPIC && isProfessor(from)) return portrait(from.identity);
-          if (topic !== CHAT_TOPIC) return;
+          if (topic !== CHAT_TOPIC || !mayWrite(from)) return;
           const msg = parseChatPayload(raw);
           if (!msg) return;
           const item = { id: `${from.identity}:${msg.id}`, who: from.identity, from: shownName(from.name ?? "", isProfessor(from)), professor: isProfessor(from), mine: false, text: msg.text, at: Date.now() };
@@ -469,11 +477,15 @@ export function useTurma(opts: TurmaOptions) {
       return;
     }
     recordStarting.current = true;
-    const begun = Date.now();
+    // Só entra o que for escrito depois que os convidados foram avisados.
+    let begun = Infinity;
     try {
       const rec = await startRecording(
         room,
-        () => room.localParticipant.setAttributes({ gravando: "1" }),
+        async () => {
+          await room.localParticipant.setAttributes({ gravando: "1" });
+          begun = Date.now();
+        },
         () => {
           setNotice("A gravação parou: não foi possível escrever no arquivo. Confira o espaço em disco.");
           void recordingRef.current?.stop().catch(() => undefined);
@@ -528,7 +540,7 @@ export function useTurma(opts: TurmaOptions) {
     (window as unknown as Record<string, unknown>)["__turmaQA"] = { room: () => roomRef.current, startScreen, stopScreen };
   }, [startScreen, stopScreen]);
 
-  return { people, state, micsLocked, entryLocked, photoAt, takePhoto, recordingSince, record, stopRecording, messages, notice, setNotice, toggleMic, toggleHand, startScreen, stopScreen, sendMessage, sendFile };
+  return { people, state, micsLocked, entryLocked, chatLocked, photoAt, takePhoto, recordingSince, record, stopRecording, messages, notice, setNotice, toggleMic, toggleHand, startScreen, stopScreen, sendMessage, sendFile };
 }
 
 async function publishMic(room: Room, stream: MediaStream): Promise<void> {

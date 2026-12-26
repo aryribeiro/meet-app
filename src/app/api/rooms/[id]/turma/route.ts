@@ -68,5 +68,6 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     role,
     micsLocked: turma.micsLocked,
     entryLocked: turma.entryLocked,
+    chatLocked: turma.chatLocked,
   });
 }

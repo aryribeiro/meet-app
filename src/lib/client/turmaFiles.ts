@@ -45,6 +45,8 @@ export interface IncomingFile {
 export function receiveTurmaFiles(
   room: Room,
   seal: () => string,
+  /** Esta pessoa pode mandar agora? */
+  allowed: (identity: string) => boolean,
   on: { start(f: IncomingFile): void; progress(id: string, bytes: number): void; end(id: string, blob: Blob | null): void },
 ): void {
   const active = new Map<string, number>();
@@ -54,7 +56,7 @@ export function receiveTurmaFiles(
       const size = reader.info.size ?? 0;
       const ok = checkFile(reader.info.name, size);
       const busy = active.get(identity) ?? 0;
-      if (!ok.ok || busy >= MAX_AT_ONCE || reader.info.attributes?.["selo"] !== seal()) {
+      if (!ok.ok || !allowed(identity) || busy >= MAX_AT_ONCE || reader.info.attributes?.["selo"] !== seal()) {
         // Lido e jogado fora: parado, ele se acumularia na memória.
         for await (const part of reader) void part;
         return;

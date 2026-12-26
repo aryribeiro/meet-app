@@ -1,11 +1,12 @@
 import { authRoom, badRequest, json, notFound, prepare, readBody, unauthorized } from "@/lib/server/http";
-import { removeStudent, setAllMics, setEntryLock, setStudentMic, turmaState } from "@/lib/server/turma";
+import { removeStudent, setAllMics, setChatLock, setEntryLock, setStudentMic, turmaState } from "@/lib/server/turma";
 
 export const runtime = "nodejs";
 
 /**
  * Só o professor: `travar` / `liberar` os microfones (de um aluno, com `alvo`, ou de
- * todos), `trancar` / `destrancar` a entrada e `remover` um aluno. A regra vale no servidor de mídia, não na tela do aluno.
+ * todos), `trancar` / `destrancar` a entrada, `travar-chat` / `liberar-chat` e `remover` um
+ * aluno. Nenhuma regra depende da tela do aluno.
  */
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
   await prepare();
@@ -23,6 +24,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       await (alvo ? setStudentMic(id, alvo, locked) : setAllMics(id, locked));
     } else if ((acao === "trancar" || acao === "destrancar") && !alvo) {
       await setEntryLock(id, acao === "trancar");
+    } else if ((acao === "travar-chat" || acao === "liberar-chat") && !alvo) {
+      await setChatLock(id, acao === "travar-chat");
     } else if (acao === "remover" && alvo) {
       await removeStudent(id, alvo);
     } else {

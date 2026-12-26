@@ -28,6 +28,7 @@ export interface TurmaSession {
   role: TurmaRole;
   micsLocked: boolean;
   entryLocked: boolean;
+  chatLocked: boolean;
 }
 
 interface JoinedSession {

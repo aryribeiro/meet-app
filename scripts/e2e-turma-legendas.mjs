@@ -86,11 +86,14 @@ try {
       x.font = "56px sans-serif";
       x.fillText(`Apresentação ${Date.now()}`, 60, 80);
     }, 100);
-    window.showSaveFilePicker = async (o) => (window.__arquivo = await (await navigator.storage.getDirectory()).getFileHandle(o.suggestedName, { create: true }));
+    window.showSaveFilePicker = async (o) => (await new Promise((r) => setTimeout(r, 1500)), window.__arquivo = await (await navigator.storage.getDirectory()).getFileHandle(o.suggestedName, { create: true }));
     return window.__turmaQA.startScreen(cv.captureStream(10));
   });
   await admin.locator("[data-turma-webcam] video").waitFor({ timeout: 15000 });
   await button(admin, "Gravar a reunião no meu computador").click();
+  // Enquanto o admin escolhe o arquivo, ninguém foi avisado: isto não pode sair no vídeo.
+  await say(lucas, "Escrevi antes do aviso de gravação, e não sabia que seria gravado.");
+  check("escrita antes do aviso de gravação", (await seen(caption(admin, "Escrevi antes"))) && (await ana.locator("[data-turma-recording]").count()) === 0);
   check("convidados são avisados de que a mensagem entra", await seen(ana.getByText("Se você escrever, entram também a mensagem")));
   const start = Date.now();
   await admin.waitForTimeout(2500);
@@ -129,7 +132,8 @@ try {
   };
   const [before, during, reply, after] = [bright(1, "antes"), bright(asked + 0.8, "pergunta"), bright(answered, "resposta"), bright(quiet, "depois")];
   console.log(`  brilho no rodapé do vídeo: antes ${before.toFixed(0)}, pergunta ${during.toFixed(0)}, resposta ${reply.toFixed(0)}, depois ${after.toFixed(0)}`);
-  check("o vídeo mostra a pergunta do convidado", before > 230 && during < 140);
+  check("o que foi escrito antes do aviso não sai no vídeo", before > 230);
+  check("o vídeo mostra a pergunta do convidado", during < 140);
   check("e a resposta do admin, mesmo com o chat dele aberto", reply < 140);
   check("e fica limpo depois", after > 230);
 
