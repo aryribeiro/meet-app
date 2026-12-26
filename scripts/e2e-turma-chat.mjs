@@ -79,6 +79,12 @@ try {
   await footer(ana, "computador");
   await footer(cel, "celular deitado");
   await footer(admin, "admin");
+  for (let i = 0; i < 14; i++) await say(admin, `Linha ${i}`);
+  await admin.waitForTimeout(500);
+  const tall = await boxes(admin);
+  const list = await admin.locator("[data-turma-chat] ul").evaluate((u) => ({ rola: u.scrollHeight > u.clientHeight + 20, fim: u.scrollHeight - u.scrollTop - u.clientHeight < 24 }));
+  check("admin no PC: chat cheio não passa de 40% do palco e rola", tall.chat.h <= tall.stage.h * 0.4 && list.rola && list.fim, JSON.stringify([tall.chat, tall.stage, list]));
+  await photo(admin, "admin-cheio");
   await say(ana, "Boa noite! O som está ótimo.");
   await say(cel, "@admin Vai ficar gravado?");
   await say(admin, "Vai sim, mando o link depois.");

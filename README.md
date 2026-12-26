@@ -86,8 +86,12 @@ Este é um web app de uso pessoal: o código é aberto para quem quiser implanta
   Quem já entrou de verdade pode voltar; pedir a entrada e guardá-la não reserva vaga.
 - **Celular deitado**: o admin (ou a tela que ele apresenta) ocupa a altura toda, com os botões ao
   lado e os convidados abaixo, rolando.
-- **Webcam na apresentação**: quem apresenta aparece dentro da tela, no canto inferior direito, igual
-  para todos e na gravação.
+- **Webcam na apresentação**: quem apresenta aparece num círculo dentro da tela, no canto inferior direito,
+  igual para todos e na gravação. O círculo mostra o centro da câmera.
+- **Tela apresentada**: 1080p. Com até 3 pessoas assistindo, 4 Mbps a 30 quadros por segundo; com mais gente, a
+  mesma internet do servidor é repartida, até 1,5 Mbps a 15 quadros com a sala cheia.
+- **Caixa de som do admin** (🔊): silencia o que ele ouve da reunião, só no aparelho dele. A gravação continua
+  com as vozes dos convidados.
 - **Tela cheia para todos** (⛶): a apresentação ou a câmera do admin inteira, sem cortes; ao toque
   aparecem microfone, saída e, para o convidado, a mão; para o admin, o Gravar. No Android o celular vira sozinho; no iPhone, quem
   vira é a pessoa.
@@ -107,9 +111,9 @@ Este é um web app de uso pessoal: o código é aberto para quem quiser implanta
 - **Foto do grupo**: contagem de 3 segundos; cada aparelho fotografa a própria câmera em 720p e
   manda a foto cifrada ao admin, que recebe um JPG de até 5120 px de largura.
 - **Gravação no computador do admin**: 1080p a 30 quadros por segundo, em MP4, no
-  Chrome ou no Edge. No Firefox sai em WebM e com menos quadros; o app avisa antes. Só o admin aparece: o que ele compartilha (guia, janela ou tela inteira) ocupa tudo, com a câmera dele no canto inferior
+  Chrome ou no Edge. No Firefox sai em WebM e com menos quadros; o app avisa antes. Só o admin aparece: o que ele compartilha (guia, janela ou tela inteira) ocupa tudo, com a câmera dele num círculo no canto inferior
   direito; sem apresentação, a câmera ocupa tudo. As vozes de todos entram, e as mensagens (dos convidados ao @admin e do admin) escritas depois do aviso passam como legenda, com nome e câmera em miniatura; fora isso, a imagem dos convidados não entra. Vai direto para o arquivo escolhido e é consolidada a cada 5 minutos; continua com o
-  admin em outra janela. Até 3,7 GB por hora. O arquivo sai com o índice completo: o player mostra a duração e deixa avançar.
+  admin em outra janela. Até 7,3 GB por hora com muito movimento; bem menos com imagem parada. O arquivo sai com o índice completo: o player mostra a duração e deixa avançar.
   Todos veem o aviso por 10 segundos, e um "gravando" discreto continua no topo. Nada vai para servidor.
 - **Capacidade medida** (`infra/oracle/carga-turma.sh`): na máquina gratuita pequena, 8 convidados
   e 2 admins com perda de 0,01%. O limite é a internet dela (50 Mbps); o servidor recusa a
@@ -238,18 +242,18 @@ primeiro deploy: até lá, quem chegar antes consegue entrar no painel.
 | `npm run test:ladder` | Escada de qualidade em Node puro: 52 checks (Full HD experimentado e devolvido, descida, subida um a um, salto severo, RTT de relay, largura de banda com gate do encoder, CPU do aparelho, anti pisca-pisca adaptativo) |
 | `npm run test:chat` | Webchat e arquivos em Node puro: 38 checks (HTML vira texto, controle/bidi removidos por code point, teto de 2000, payload inválido descartado, nome de arquivo sanitizado, allowlist por extensão, teto de 20 MB) |
 | `npm run test:mp4` | Índice do MP4 gravado, em Node puro com o ffmpeg: 11 checks (mesmos quadros e mesmo som, um a um; duração; salvamento parcial; arquivo estranho fica como está). `ARQUIVO=video.mp4` confere uma gravação real |
-| `npm run test:video` | Geometria em Node puro: 6 checks (720×1280 é 720p; retrato detectado) |
+| `npm run test:video` | Geometria em Node puro: 9 checks (720×1280 é 720p; guia de 1920×902 é 1080p; retrato detectado) |
 | `npm run test:e2e` | **Chamada real** (2 browsers, mídia fake): 56 checks — SAS igual nos dois lados, pixels de vídeo fluindo, fallback de foto por cor, troca de dispositivo, mutes, cada degrau da escada forçado e provado no encoder, na resolução que chega no outro lado (720p → 360p) e no badge, webchat (ida, volta, URL sem link, HTML hostil vira texto, 5000→2000), arquivos (bytes iguais por sha-256, exe recusado nos dois lados, nome hostil sanitizado, guarda do receptor), apresentação de tela (pixels chegam nos dois sentidos, som chega e toca, palco muda e volta, polling dorme de novo), celular em pé (rótulo 360p e quadro inteiro), tela cheia (cobre a janela, X e ESC devolvem, apresentação em cima, controles escondidos no celular), espelho (só na prévia, nunca no remoto), encerramento com câmera e microfone desligados |
 | `node scripts/e2e-ciclo.mjs` | Começo e fim: espera longa não cai, convidado atrasado conecta, encerrou = convidado na página inicial sem voltar à chamada |
 | `node scripts/e2e-turma.mjs` | **Aula real** (professora e 3 alunos): 35 checks — quem entra como quê, definição que chega, chave errada não abre nada, mutar todos e liberar um, aluno forçando microfone e tela por fora da página é recusado, quem foi mutado ou tirado não escapa recarregando, tela em 1080p, mensagens, encerramento |
-| `CANAL=chrome JANELA=1 node scripts/e2e-turma-midia.mjs` | **Entrada, mãos, foto e gravação**: 35 checks, conferindo os arquivos com o ffmpeg |
+| `CANAL=chrome JANELA=1 node scripts/e2e-turma-midia.mjs` | **Entrada, mãos, foto e gravação**: 40 checks, conferindo os arquivos com o ffmpeg |
 | `node scripts/turma-grava-escondida.mjs` | **Gravação com o professor em outra aba**: quadros, som e imagem parada no trecho escondido |
 | `node scripts/e2e-turma-celular.mjs` | **Celular do convidado e tela cheia**: 24 checks — em pé, deitado, com apresentação e em tela cheia, o admin é sempre a maior imagem |
 | `node scripts/e2e-painel.mjs` | **Painel**: 6 checks — Entrar abre a sala em outra aba, o ícone copia o link |
 | `JANELA=1 node scripts/turma-grava-firefox.mjs` | **Gravação no Firefox**: 3 checks — avisa que não chega a 30 quadros, respeita quem desiste, salva em 1080p |
 | `node scripts/e2e-turma-arquivos.mjs` | **Arquivos no grupo**: 19 checks — Ctrl+V de verdade, bytes iguais, recusas, imagem fluindo durante o envio |
-| `node scripts/e2e-turma-chat.mjs` | **Mensagens por cima do palco**: 15 checks — posição medida em computador, celular e tela cheia |
-| `node scripts/e2e-turma-legendas.mjs` | **Mensagens como legendas**: 20 checks — quem vê, por quanto tempo, onde ficam, e se saem no vídeo gravado (confere os quadros com o ffmpeg) |
+| `node scripts/e2e-turma-chat.mjs` | **Mensagens por cima do palco**: 16 checks — posição medida em computador, celular e tela cheia |
+| `node scripts/e2e-turma-legendas.mjs` | **Mensagens como legendas**: 21 checks — quem vê, por quanto tempo, onde ficam, e se saem no vídeo gravado (confere os quadros com o ffmpeg) |
 | `node scripts/e2e-turma-marca.mjs` | **Marcar @admin**: 14 checks — o que chega e o que não chega ao admin, botão, arquivo, celular |
 | `node scripts/e2e-turma-trava.mjs` | **Travar o chat**: 13 checks — mensagem e arquivo forçados por fora da página, quem chega depois, foto do grupo, liberar |
 | `node scripts/turma-lotacao.mjs` | **Turma cheia**: 3 checks — entram 10, a 11ª recebe aviso claro e ninguém cai |

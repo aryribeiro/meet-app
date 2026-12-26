@@ -3,7 +3,7 @@
 import { RemoteVideoTrack, Track, type LocalTrack, type Participant, type RemoteTrack, type Room } from "livekit-client";
 import { Mp4Index } from "@/lib/shared/mp4";
 import { frameLines, isPortrait } from "@/lib/shared/video";
-import { RECORD_HEIGHT, RECORD_WIDTH, TURMA_PROFESSOR, jpegSize, recordLayout, wrapLines } from "@/lib/shared/turma";
+import { RECORD_FACE, RECORD_GAP, RECORD_HEIGHT, RECORD_WIDTH, TURMA_PROFESSOR, jpegSize, recordLayout, wrapLines } from "@/lib/shared/turma";
 
 /** Só os outros convidados: o que não foi marcado com @admin nem chega ao navegador do admin. */
 export const guestsOf = (room: Room): string[] => [...room.remoteParticipants.values()].filter((p) => !isProfessor(p)).map((p) => p.identity);
@@ -86,15 +86,18 @@ type Picture = HTMLVideoElement | ImageBitmap;
 const sizeOf = (p: Picture): [number, number] => (p instanceof HTMLVideoElement ? [p.videoWidth, p.videoHeight] : [p.width, p.height]);
 
 /** Preenche o quadro; celular em pé (e tela) entra inteiro, sem cortar cabeça nem texto. */
-function draw(ctx: CanvasRenderingContext2D, pic: Picture, x: number, y: number, w: number, h: number, whole = false): void {
+function draw(ctx: CanvasRenderingContext2D, pic: Picture, x: number, y: number, w: number, h: number, fit: "auto" | "whole" | "cover" = "auto"): void {
   const [pw, ph] = sizeOf(pic);
   if (!pw || !ph) return;
-  const scale = whole || isPortrait(pw, ph) ? Math.min(w / pw, h / ph) : Math.max(w / pw, h / ph);
+  const whole = fit === "whole" || (fit === "auto" && isPortrait(pw, ph));
+  let scale = whole ? Math.min(w / pw, h / ph) : Math.max(w / pw, h / ph);
+  // Esticar uma tela 2% só borraria as letras: quase do tamanho, vai ponto por ponto.
+  if (fit === "whole" && scale > 1 && scale < 1.06) scale = 1;
   ctx.save();
   ctx.beginPath();
   ctx.rect(x, y, w, h);
   ctx.clip();
-  ctx.drawImage(pic, x + (w - pw * scale) / 2, y + (h - ph * scale) / 2, pw * scale, ph * scale);
+  ctx.drawImage(pic, Math.round(x + (w - pw * scale) / 2), Math.round(y + (h - ph * scale) / 2), pw * scale, ph * scale);
   ctx.restore();
 }
 
@@ -115,7 +118,8 @@ function download(blob: Blob, name: string): void {
 // ---------------------------------------------------------------- gravação
 
 const FPS = 30;
-const VIDEO_BITRATE = 8_000_000;
+/** Folga para vídeo dentro da tela apresentada; imagem parada gasta bem menos. */
+const VIDEO_BITRATE = 16_000_000;
 /** Sem "salvar como" (Firefox, Safari) tudo espera na memória até o fim: arquivo menor. */
 const MEMORY_BITRATE = 3_000_000;
 /** De quanto em quanto tempo o que foi gravado passa a existir de verdade no disco. */
@@ -400,22 +404,29 @@ export async function startRecording(
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     const shared = admins.map((p) => videoTrack(p, Track.Source.ScreenShare)).find(Boolean) ?? null;
     const screen = watcher.get(shared);
-    if (screen) draw(ctx, screen, 0, 0, canvas.width, canvas.height, true);
+    if (screen) draw(ctx, screen, 0, 0, canvas.width, canvas.height, "whole");
     const cameras = admins.flatMap((p) => {
       const track = videoTrack(p, Track.Source.Camera);
       return (p === room.localParticipant ? (track && self.videoWidth > 0 ? self : null) : watcher.get(track)) ?? [];
     });
     recordLayout(Boolean(shared), cameras.length).forEach((s, i) => {
-      if (shared) {
-        ctx.fillStyle = "#e8ecf1";
-        ctx.fillRect(s.x - 2, s.y - 2, s.width + 4, s.height + 4);
-        ctx.fillStyle = "#0b0f14";
-        ctx.fillRect(s.x, s.y, s.width, s.height);
-      }
-      draw(ctx, cameras[i]!, s.x, s.y, s.width, s.height);
+      if (!shared) return draw(ctx, cameras[i]!, s.x, s.y, s.width, s.height);
+      const radius = s.width / 2;
+      const circle = (r: number) => {
+        ctx.beginPath();
+        ctx.arc(s.x + radius, s.y + radius, r, 0, Math.PI * 2);
+      };
+      ctx.save();
+      ctx.fillStyle = "#e8ecf1";
+      circle(radius + 3);
+      ctx.fill();
+      circle(radius);
+      ctx.clip();
+      draw(ctx, cameras[i]!, s.x, s.y, s.width, s.height, "cover");
+      ctx.restore();
     });
     // À esquerda das câmeras, sem cobri-las.
-    const free = shared ? canvas.width - cameras.length * 408 - CAPTION.margin * 2 : canvas.width - CAPTION.margin * 2;
+    const free = shared ? canvas.width - cameras.length * (RECORD_FACE + RECORD_GAP) - CAPTION.margin * 2 : canvas.width - CAPTION.margin * 2;
     paintCaptions(list, Math.max(480, Math.min(CAPTION.maxWidth, free)));
   };
 

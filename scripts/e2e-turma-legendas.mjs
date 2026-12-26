@@ -137,6 +137,10 @@ try {
   };
   const [before, during, reply, after] = [bright(1, "antes"), bright(asked + 0.8, "pergunta"), bright(answered, "resposta"), bright(quiet, "depois")];
   console.log(`  brilho no rodapé do vídeo: antes ${before.toFixed(0)}, pergunta ${during.toFixed(0)}, resposta ${reply.toFixed(0)}, depois ${after.toFixed(0)}`);
+  /** Cor média de um quadradinho do quadro da pergunta. */
+  const color = (x, y) => [...spawnSync("ffmpeg", ["-v", "error", "-i", join(OUT, "video-pergunta.png"), "-vf", `crop=8:8:${x}:${y},scale=1:1:flags=area,format=rgb24`, "-f", "rawvideo", "-"]).stdout];
+  const [middle, corner, old] = [color(1784, 944), color(1682, 842), color(1530, 940)];
+  check("no vídeo, a câmera do admin é um círculo no canto", Math.min(...middle) < 120 && Math.min(...corner) > 200 && Math.min(...old) > 230, JSON.stringify([middle, corner, old]));
   check("o que foi escrito antes do aviso não sai no vídeo", before > 230);
   check("o vídeo mostra a pergunta do convidado", during < 140);
   check("e a resposta do admin, mesmo com o chat dele aberto", reply < 140);

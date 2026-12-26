@@ -12,6 +12,7 @@ import {
   Track,
   VideoPreset,
   isE2EESupported,
+  type LocalTrack,
   type LocalTrackPublication,
   type Participant,
   type RemoteTrack,
@@ -36,12 +37,12 @@ import { receiveTurmaFiles, sendTurmaFile } from "@/lib/client/turmaFiles";
 import { checkFile, newChatId, parseChatPayload, sanitizeChatText, type FileTransfer } from "@/lib/shared/chat";
 import {
   TURMA_FILES_KEEP_BYTES,
-  TURMA_SCREEN,
   TURMA_STUDENT,
   TURMA_TEACHER,
   TURMA_THUMB,
   callsAdmin,
   captionsAt,
+  screenSend,
   shelf,
   shownName,
   turmaSeal,
@@ -137,6 +138,9 @@ export function useTurma(opts: TurmaOptions) {
   const chatLockedRef = useRef(opts.chatLocked);
   /** Hora do clique da foto da turma (null = nenhuma). */
   const [photoAt, setPhotoAt] = useState<number | null>(null);
+  /** Som da reunião neste aparelho. A gravação não passa por aqui: continua com as vozes. */
+  const [speakerOn, setSpeakerOn] = useState(true);
+  const speakerRef = useRef(true);
   const [recordingSince, setRecordingSince] = useState<number | null>(null);
   const recordingRef = useRef<Recording | null>(null);
   /** Escolhendo o arquivo: um segundo clique não pode começar outra gravação. */
@@ -185,7 +189,10 @@ export function useTurma(opts: TurmaOptions) {
     const refresh = () => {
       timer ??= setTimeout(() => {
         timer = null;
-        if (!left) setPeople([room.localParticipant, ...room.remoteParticipants.values()].map((p) => person(p, room)));
+        if (left) return;
+        setPeople([room.localParticipant, ...room.remoteParticipants.values()].map((p) => person(p, room)));
+        // A biblioteca religa o som ao prender a voz de novo, depois de uma queda.
+        applySpeaker(speakerRef.current);
       }, 150);
     };
     // Só toca microfone, ou som de tela de professor. O servidor de mídia (1.14.1) já recusa
@@ -193,7 +200,11 @@ export function useTurma(opts: TurmaOptions) {
     const audio = (track: RemoteTrack, pub: RemoteTrackPublication, from: Participant, on: boolean) => {
       if (track.kind !== Track.Kind.Audio) return;
       if (on && !audible(pub.source, from)) return pub.setSubscribed(false);
-      if (on) document.body.appendChild(track.attach()).setAttribute("data-turma-audio", "1");
+      if (on) {
+        const el = document.body.appendChild(track.attach());
+        el.setAttribute("data-turma-audio", "1");
+        el.muted = !speakerRef.current;
+      }
       else for (const el of track.detach()) el.remove();
     };
     // O professor pediu a foto: contagem na tela e, no fim dela, uma foto da própria câmera.
@@ -292,6 +303,7 @@ export function useTurma(opts: TurmaOptions) {
     ] as const) {
       room.on(e, refresh);
     }
+    for (const e of [RoomEvent.ParticipantConnected, RoomEvent.ParticipantDisconnected] as const) room.on(e, () => void tuneScreen(room));
     room
       .on(RoomEvent.TrackSubscribed, (track, pub, from) => {
         audio(track, pub, from, true);
@@ -400,6 +412,12 @@ export function useTurma(opts: TurmaOptions) {
     }
   }, [stream]);
 
+  const toggleSpeaker = useCallback(() => {
+    speakerRef.current = !speakerRef.current;
+    applySpeaker(speakerRef.current);
+    setSpeakerOn(speakerRef.current);
+  }, []);
+
   const toggleHand = useCallback(async () => {
     const me = roomRef.current?.localParticipant;
     if (me) await me.setAttributes({ mao: me.attributes["mao"] ? "" : String(Date.now()) }).catch(() => undefined);
@@ -417,13 +435,15 @@ export function useTurma(opts: TurmaOptions) {
 
   const startScreen = useCallback(
     async (given?: MediaStream) => {
-      const me = roomRef.current?.localParticipant;
-      if (!me) return;
+      const room = roomRef.current;
+      if (!room) return;
+      const me = room.localParticipant;
       const captured = given ?? (await captureScreen().catch(() => null));
       const video = captured?.getVideoTracks()[0];
       if (!captured || !video) return;
       video.contentHint = "detail";
       video.addEventListener("ended", () => void stopScreen());
+      const send = screenSend(room.remoteParticipants.size);
       await me.publishTrack(video, {
         source: Track.Source.ScreenShare,
         videoCodec: "vp9",
@@ -431,8 +451,10 @@ export function useTurma(opts: TurmaOptions) {
         simulcast: false,
         scalabilityMode: "L1T3",
         degradationPreference: "maintain-resolution",
-        screenShareEncoding: { maxBitrate: TURMA_SCREEN.bitrate, maxFramerate: TURMA_SCREEN.fps },
+        screenShareEncoding: { maxBitrate: send.bitrate, maxFramerate: send.fps },
       });
+      // Alguém pode ter entrado enquanto ela era publicada.
+      void tuneScreen(room);
       const sound = captured.getAudioTracks()[0];
       if (sound) await me.publishTrack(sound, { source: Track.Source.ScreenShareAudio, dtx: false });
     },
@@ -583,7 +605,28 @@ export function useTurma(opts: TurmaOptions) {
     (window as unknown as Record<string, unknown>)["__turmaQA"] = { room: () => roomRef.current, startScreen, stopScreen };
   }, [startScreen, stopScreen]);
 
-  return { people, state, micsLocked, entryLocked, chatLocked, photoAt, takePhoto, recordingSince, record, stopRecording, messages, notice, setNotice, toggleMic, toggleHand, startScreen, stopScreen, sendMessage, sendFile };
+  return { people, state, micsLocked, entryLocked, chatLocked, photoAt, takePhoto, recordingSince, record, stopRecording, messages, notice, setNotice, toggleMic, toggleHand, speakerOn, toggleSpeaker, startScreen, stopScreen, sendMessage, sendFile };
+}
+
+const applySpeaker = (on: boolean) => {
+  for (const el of document.querySelectorAll<HTMLMediaElement>("[data-turma-audio]")) el.muted = !on;
+};
+
+/** Entrou ou saiu gente: a tela apresentada se ajusta à parte de cada um, sem recomeçar. */
+async function tuneScreen(room: Room): Promise<void> {
+  // Duas vezes: a biblioteca também mexe nestes números, e uma mudança anula a outra.
+  for (let i = 0; i < 2; i++) {
+    const sender = (room.localParticipant.getTrackPublication(Track.Source.ScreenShare)?.track as LocalTrack | undefined)?.sender;
+    const params = sender?.getParameters();
+    const layer = params?.encodings[0];
+    if (!sender || !params || !layer) return;
+    const { bitrate, fps } = screenSend(room.remoteParticipants.size);
+    if (layer.maxBitrate === bitrate && layer.maxFramerate === fps) return;
+    layer.maxBitrate = bitrate;
+    layer.maxFramerate = fps;
+    await sender.setParameters(params).catch(() => undefined);
+    await new Promise((r) => setTimeout(r, 1000));
+  }
 }
 
 async function publishMic(room: Room, stream: MediaStream): Promise<void> {

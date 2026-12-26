@@ -81,10 +81,10 @@ try {
     const m = await page.evaluate(() => {
       const s = document.querySelector("[data-turma-screen]").getBoundingClientRect();
       const w = document.querySelector("[data-turma-webcam] [data-turma-tile]")?.getBoundingClientRect();
-      return w && { largura: w.width / s.width, direita: (s.right - w.right) / s.width, baixo: (s.bottom - w.bottom) / s.height, video: Boolean(document.querySelector("[data-turma-webcam] video")?.videoWidth), copias: document.querySelectorAll("[data-professor]").length };
+      return w && { alto: w.height / w.width, raio: getComputedStyle(document.querySelector("[data-turma-webcam] [data-turma-tile]")).borderRadius, largura: w.width / s.width, direita: (s.right - w.right) / s.width, baixo: (s.bottom - w.bottom) / s.height, video: Boolean(document.querySelector("[data-turma-webcam] video")?.videoWidth), copias: document.querySelectorAll("[data-professor]").length };
     });
     const near = (v, want) => Math.abs(v - want) < 0.01;
-    check(`${label}: webcam do admin dentro da apresentação, embaixo à direita`, Boolean(m) && near(m.largura, 0.2) && near(m.direita, 0.0125) && near(m.baixo, 0.022) && m.video && m.copias === 1, JSON.stringify(m));
+    check(`${label}: webcam do admin num círculo dentro da apresentação, embaixo à direita`, Boolean(m) && near(m.largura, 0.1125) && near(m.alto, 1) && parseFloat(m.raio) > 100 && near(m.direita, 0.0125) && near(m.baixo, 0.022) && m.video && m.copias === 1, JSON.stringify(m));
   };
   fits("tela, deitado", await look("tela-deitado", 839, 370), 370, 0.9);
   await corner(cel, "deitado");

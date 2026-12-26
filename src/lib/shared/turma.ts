@@ -8,8 +8,14 @@ export const TURMA_PROFESSOR = "professor-";
 export const TURMA_THUMB = { width: 320, height: 180, bitrate: 120_000, fps: 15 } as const;
 export const TURMA_STUDENT = { width: 640, height: 360, bitrate: 400_000, fps: 20 } as const;
 export const TURMA_TEACHER = { width: 1280, height: 720, bitrate: 1_200_000, fps: 30 } as const;
-/** Tela da aula: texto nítido antes de movimento; cada bit aqui se multiplica por aluno. */
-export const TURMA_SCREEN = { bitrate: 1_500_000, fps: 15 } as const;
+/**
+ * Tela apresentada: cada bit se multiplica por quem assiste. O total que sai do servidor é o da
+ * sala cheia (9 × 1,5 Mbps), repartido entre quem está presente: pouca gente recebe melhor.
+ */
+export function screenSend(viewers: number): { bitrate: number; fps: number } {
+  const bitrate = Math.round(Math.min(4_000_000, Math.max(1_500_000, 13_500_000 / Math.max(1, viewers))));
+  return { bitrate, fps: bitrate >= 2_500_000 ? 30 : 15 };
+}
 
 /** Arquivos no grupo: o que sobra dos 50 Mbps do servidor com a sala cheia (36 medidos). */
 export const TURMA_FILE_BITRATE = 12_000_000;
@@ -107,14 +113,17 @@ interface Box {
 
 export const RECORD_WIDTH = 1920;
 export const RECORD_HEIGHT = 1080;
+/** Diâmetro do círculo da câmera: um quinto da altura do vídeo. */
+export const RECORD_FACE = 216;
+export const RECORD_GAP = 24;
 
 /**
- * Gravação: só o admin. Apresentando, a tela ocupa tudo e as câmeras dos admins ficam no
- * canto inferior direito; sem apresentação, a câmera ocupa tudo (dois admins, lado a lado).
+ * Gravação: só o admin. Apresentando, a tela ocupa tudo e as câmeras dos admins ficam em
+ * círculos no canto inferior direito; sem apresentação, a câmera ocupa tudo (dois admins, lado a lado).
  */
 export function recordLayout(screen: boolean, cameras: number): Box[] {
   if (screen) {
-    const [width, height, gap] = [384, 216, 24];
+    const [width, height, gap] = [RECORD_FACE, RECORD_FACE, RECORD_GAP];
     return Array.from({ length: cameras }, (_, i) => ({
       x: RECORD_WIDTH - (width + gap) * (i + 1),
       y: RECORD_HEIGHT - height - gap,

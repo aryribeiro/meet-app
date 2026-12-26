@@ -1,6 +1,6 @@
 // Regras puras do modo turma: nome mostrado e tamanho declarado no JPEG.
 import { check, summary } from "./_helpers.mjs";
-import { callsAdmin, captionsAt, jpegSize, recordLayout, shelf, shownName, turmaSeal, withoutCall, wrapLines } from "../src/lib/shared/turma.ts";
+import { callsAdmin, captionsAt, jpegSize, recordLayout, screenSend, shelf, shownName, turmaSeal, withoutCall, wrapLines } from "../src/lib/shared/turma.ts";
 
 const name = (raw, admin, want) => check(`${admin ? "admin" : "convidado"} "${raw}" aparece como "${want}"`, shownName(raw, admin) === want, shownName(raw, admin));
 name("Ary", true, "Ary");
@@ -29,7 +29,11 @@ check("JPEG cortado ou sem quadro não passa", jpegSize(jpeg(10, 10).slice(0, 9)
 check("segmento de tamanho zero não prende o leitor", jpegSize(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0])) === null);
 const at = (screen, n) => recordLayout(screen, n).map((b) => [b.x, b.y, b.width, b.height].join(",")).join(" ");
 check("gravação: câmera do admin ocupa tudo", at(false, 1) === "0,0,1920,1080", at(false, 1));
-check("gravação: apresentando, câmera no canto inferior direito", at(true, 1) === "1512,840,384,216", at(true, 1));
+check("gravação: apresentando, câmera em círculo no canto inferior direito", at(true, 1) === "1680,840,216,216", at(true, 1));
+check("gravação: dois admins apresentando, um círculo ao lado do outro", at(true, 2) === "1680,840,216,216 1440,840,216,216", at(true, 2));
+const sent = (n) => Object.values(screenSend(n)).join("@");
+check("tela: pouca gente recebe 4 Mbps a 30 quadros; sala cheia, como antes", sent(1) === "4000000@30" && sent(3) === "4000000@30" && sent(9) === "1500000@15", [1, 3, 9].map(sent).join(" "));
+check("tela: o servidor nunca manda mais que com a sala cheia", [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].every((n) => n * screenSend(n).bitrate <= 13_500_005));
 check("gravação: dois admins, lado a lado", at(false, 2) === "0,270,960,540 960,270,960,540", at(false, 2));
 check("gravação: sem câmera não há quadro", at(false, 0) === "" && at(true, 0) === "");
 const dropped = [];

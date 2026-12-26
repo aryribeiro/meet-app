@@ -164,6 +164,17 @@ try {
     writeFileSync(path, Buffer.from(b64, "base64"));
   };
   await a1.getByRole("button", { name: "Abrir meu microfone" }).click();
+  // Admin calado e sem ouvir: o som do vídeo só pode ser a voz do convidado.
+  const sounds = () => prof.evaluate(() => [...document.querySelectorAll("[data-turma-audio]")].map((e) => e.muted));
+  await prof.waitForFunction(() => document.querySelector("[data-turma-audio]"), null, { timeout: 10000 });
+  check("admin ouve os convidados", (await sounds()).every((m) => m === false));
+  await prof.getByRole("button", { name: "Silenciar o som que recebo" }).click();
+  await prof.getByRole("button", { name: "Desligar meu microfone" }).click();
+  await a2.getByRole("button", { name: "Abrir meu microfone" }).click();
+  await prof.waitForFunction(() => document.querySelectorAll("[data-turma-audio]").length === 2, null, { timeout: 10000 });
+  await prof.waitForTimeout(500);
+  check("caixa de som desligada: nem quem abre o microfone depois é ouvido", (await sounds()).every((m) => m === true), JSON.stringify(await sounds()));
+  check("convidado não tem esse botão", (await a1.getByRole("button", { name: "Silenciar o som que recebo" }).count()) === 0);
   await prof.getByRole("button", { name: "Gravar a reunião no meu computador" }).evaluate((b) => (b.click(), b.click()));
   const notice = a1.locator("[data-turma-recording-notice]");
   check("alunos são avisados da gravação", await seen(a1.getByText("Esta reunião está sendo gravada")));
@@ -187,7 +198,17 @@ try {
   check("clique duplo começa uma gravação só", (await prof.evaluate(() => window.__escolhas)) === 1);
   const sending = await prof.evaluate(() => window.__turmaQA.room().localParticipant.getTrackPublication("camera").track.mediaStreamTrack.getSettings().height);
   check("gravar em 1080p não muda a câmera que vai aos convidados", sending === 720, String(sending));
-  await a1.waitForTimeout(9000);
+  await a1.waitForTimeout(6000);
+  const layer = await prof.evaluate(() => window.__turmaQA.room().localParticipant.getTrackPublication("screen_share").track.sender.getParameters().encodings[0]);
+  check("com 3 convidados, a tela vai a 4 Mbps e 30 quadros", layer.maxBitrate === 4_000_000 && layer.maxFramerate === 30, JSON.stringify(layer));
+  const got = await a1.locator("[data-turma-screen] > video").evaluate(async (v) => {
+    const n = () => v.getVideoPlaybackQuality().totalVideoFrames;
+    const [from, at] = [n(), performance.now()];
+    await new Promise((r) => setTimeout(r, 3000));
+    return { fps: ((n() - from) * 1000) / (performance.now() - at), w: v.videoWidth, h: v.videoHeight };
+  });
+  console.log(`  tela no convidado: ${got.w}x${got.h}, ${got.fps.toFixed(1)} fps`);
+  check("o convidado recebe a tela em 1080p, com movimento fluido", got.h === 1080 && got.fps > 18, JSON.stringify(got));
   const gone = await left;
   check("o aviso sai sozinho em poucos segundos", gone > 5 && gone < 13, `${gone.toFixed(1)} s`);
   check("e fica só o sinal discreto no topo", (await a1.locator("[data-turma-recording]").count()) === 1);

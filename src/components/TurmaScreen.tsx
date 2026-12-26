@@ -14,7 +14,7 @@ import { canRecord } from "@/lib/client/turmaMedia";
 import { FileBody, useFileTray } from "@/components/ChatFiles";
 import { CHAT_MAX_CHARS, FILE_MAX_BYTES } from "@/lib/shared/constants";
 import { callsAdmin, captionsAt, withoutCall } from "@/lib/shared/turma";
-import { frameLines, isPortrait } from "@/lib/shared/video";
+import { isPortrait, shownLines } from "@/lib/shared/video";
 
 /** Largura do palco: o que couber na altura. Celular deitado: a altura inteira. */
 const STAGE =
@@ -23,11 +23,14 @@ const STAGE =
 function Video({
   track,
   contain = false,
+  cover = false,
   mirror = false,
   onLines,
 }: {
   track: Track;
   contain?: boolean;
+  /** Preenche sempre, mesmo com o celular em pé (círculo). */
+  cover?: boolean;
   mirror?: boolean;
   /** Definição real da imagem, a cada mudança. */
   onLines?: (lines: number) => void;
@@ -47,12 +50,12 @@ function Video({
       onResize={(e) => {
         const { videoWidth: w, videoHeight: h } = e.currentTarget;
         setUpright(isPortrait(w, h));
-        onLines?.(frameLines(w, h));
+        onLines?.(shownLines(w, h));
       }}
       autoPlay
       playsInline
       muted
-      className={`${mirror ? "mirror " : ""}h-full w-full ${contain || upright ? "object-contain" : "object-cover"}`}
+      className={`${mirror ? "mirror " : ""}h-full w-full ${!cover && (contain || upright) ? "object-contain" : "object-cover"}`}
     />
   );
 }
@@ -69,7 +72,7 @@ function PersonTile({
   mirror,
   big = false,
   fill = false,
-  bare = false,
+  round = false,
   actions,
   onLines,
 }: {
@@ -78,8 +81,8 @@ function PersonTile({
   big?: boolean;
   /** Ocupa o espaço todo, com a imagem inteira (tela cheia). */
   fill?: boolean;
-  /** Só a imagem: o nome já está em outro lugar. */
-  bare?: boolean;
+  /** Círculo só com a imagem: o nome já está em outro lugar. */
+  round?: boolean;
   actions?: ReactNode;
   onLines?: (lines: number) => void;
 }) {
@@ -87,18 +90,18 @@ function PersonTile({
     <div
       data-turma-tile={p.id}
       data-professor={p.professor ? "1" : undefined}
-      className={`group relative isolate w-full overflow-hidden ring-2 ${fill ? "h-full bg-black" : "aspect-video rounded-lg bg-[color:var(--color-panel-2)]"} ${
-        p.handAt ? "ring-[color:var(--color-warn)]" : p.speaking ? "ring-[color:var(--color-ok)]" : "ring-transparent"
+      className={`group relative isolate w-full overflow-hidden ring-2 ${fill ? "h-full bg-black" : `${round ? "aspect-square rounded-full" : "aspect-video rounded-lg"} bg-[color:var(--color-panel-2)]`} ${
+        p.handAt ? "ring-[color:var(--color-warn)]" : p.speaking ? "ring-[color:var(--color-ok)]" : round ? "ring-white/80" : "ring-transparent"
       }`}
     >
       {p.camera ? (
-        <Video track={p.camera} contain={fill} mirror={p.me && mirror} onLines={onLines} />
+        <Video track={p.camera} contain={fill} cover={round} mirror={p.me && mirror} onLines={onLines} />
       ) : (
         <div className="flex h-full items-center justify-center text-2xl font-bold text-[color:var(--color-ink-dim)]">
           {p.name.slice(0, 1).toUpperCase()}
         </div>
       )}
-      {!bare && <div
+      {!round && <div
         className={`absolute inset-x-0 bottom-0 flex items-center gap-1 bg-black/60 px-2 ${big ? "py-1 text-sm" : "py-0.5 text-xs"}`}
       >
         <span className="min-w-0 truncate">
@@ -606,6 +609,12 @@ export function TurmaScreen({
       <MicIcon off={!me?.micOn} />
     </RoundButton>
   );
+  // A guia silenciada pelo navegador calaria também o resto; aqui é só o som da reunião.
+  const speakerButton = professor && (
+    <RoundButton on={turma.speakerOn} title={turma.speakerOn ? "Silenciar o som que recebo" : "Voltar a ouvir"} onClick={turma.toggleSpeaker}>
+      {turma.speakerOn ? "🔊" : "🔇"}
+    </RoundButton>
+  );
   const handButton = !professor && (
     <RoundButton title={me?.handAt ? "Abaixar a mão" : "Levantar a mão"} onClick={() => void turma.toggleHand()}>
       {me?.handAt ? "👇" : "✋"}
@@ -647,7 +656,7 @@ export function TurmaScreen({
     () => turma.messages.filter((m) => !m.mine && m.at > closedAt && (professor || m.professor)),
     [turma.messages, closedAt, professor],
   );
-  const beside = webcams > 1 ? "w-[55%]" : webcams === 1 ? "w-[76%]" : "w-[97.5%]";
+  const beside = webcams > 1 ? "w-[72.5%]" : webcams === 1 ? "w-[85%]" : "w-[97.5%]";
   const chat = showChat ? (
     <div
       className={
@@ -661,7 +670,7 @@ export function TurmaScreen({
         className={
           side
             ? "absolute inset-0"
-            : `pointer-events-auto absolute left-[1.25%] max-h-[60%] ${
+            : `pointer-events-auto absolute left-[1.25%] ${professor ? "max-h-[38%] deitado:max-h-[60%]" : "max-h-[60%]"} ${
                 presenter?.screen ? "bottom-[2.2%]" : "bottom-9"
               } ${beside} ${full ? "portrait:w-[97.5%]" : "max-sm:static max-sm:h-full max-sm:max-h-none max-sm:w-full"}`
         }
@@ -788,11 +797,11 @@ export function TurmaScreen({
               {presenter.name}
             </span>
             {/* Mesmo canto e mesma proporção da gravação (recordLayout): quem apresenta fica na ponta. */}
-            <div data-turma-webcam className="absolute bottom-[2.2%] right-[1.25%] flex w-full flex-row-reverse gap-[1.25%] *:w-1/5">
+            <div data-turma-webcam className="absolute bottom-[2.2%] right-[1.25%] flex w-full flex-row-reverse gap-[1.25%] *:w-[11.25%]">
               {[presenter, ...professors.filter((p) => p !== presenter)]
                 .filter((p) => p.camera)
                 .map((p) => (
-                  <PersonTile key={p.id} p={p} mirror={mirror} bare />
+                  <PersonTile key={p.id} p={p} mirror={mirror} round />
                 ))}
             </div>
           </div>
@@ -824,6 +833,7 @@ export function TurmaScreen({
           }`}
         >
           {micButton}
+          {speakerButton}
           {handButton}
           {chatButton}
           {recordButton}
@@ -839,6 +849,7 @@ export function TurmaScreen({
         className="flex flex-wrap items-center justify-center gap-2 [&[hidden]]:hidden deitado:fixed deitado:inset-y-1 deitado:right-1 deitado:z-30 deitado:flex-col deitado:flex-nowrap deitado:justify-center-safe deitado:gap-1 deitado:overflow-y-auto"
       >
         {micButton}
+        {speakerButton}
         {handButton}
         <RoundButton title="Tela cheia" disabled={professors.length === 0} onClick={openFull}>
           ⛶
