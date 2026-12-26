@@ -182,7 +182,7 @@ function RoundButton({
       aria-label={title}
       disabled={disabled}
       onClick={onClick}
-      className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-xl transition disabled:opacity-40 deitado:h-11 deitado:min-h-9 deitado:w-11 deitado:shrink ${
+      className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-xl transition disabled:opacity-40 deitado:h-11 deitado:min-h-8 deitado:w-11 deitado:shrink ${
         danger
           ? "bg-[color:var(--color-danger)] text-white hover:brightness-110"
           : on
@@ -218,7 +218,7 @@ function TextButton({
       aria-label={title}
       disabled={disabled}
       onClick={onClick}
-      className={`h-12 shrink-0 rounded-full px-4 text-sm disabled:opacity-50 deitado:h-11 deitado:min-h-9 deitado:w-11 deitado:shrink deitado:px-0 deitado:text-xl ${
+      className={`h-12 shrink-0 rounded-full px-4 text-sm disabled:opacity-50 deitado:h-11 deitado:min-h-8 deitado:w-11 deitado:shrink deitado:px-0 deitado:text-xl ${
         alert ? "bg-[color:var(--color-danger)]/80 text-white" : "bg-[color:var(--color-panel-2)] hover:bg-[color:var(--color-line)]"
       }`}
     >
