@@ -89,6 +89,8 @@ Este é um web app de uso pessoal: o código é aberto para quem quiser implanta
 - **Tela cheia para todos** (⛶): a apresentação ou a câmera do admin inteira, sem cortes; ao toque
   aparecem microfone, saída e, para o convidado, a mão; para o admin, o Gravar. No Android o celular vira sozinho; no iPhone, quem
   vira é a pessoa.
+- **Mensagens por cima do palco**: painel translúcido no rodapé, também em tela cheia, sem encolher
+  a imagem nem cobrir a webcam. Para quem apresenta, vira coluna à direita. No celular em pé, abaixo do palco.
 - **Arquivos nas mensagens**: 📎 ou Ctrl+V, até 20 MB, para todos que estão na reunião. Vão cifrados;
   o servidor só repassa, no ritmo que não atrapalha a imagem. Os mais antigos são soltos depois de 200 MB.
 - **Mãos levantadas**: o total aparece no canto do palco, abaixo da definição da imagem.
@@ -234,6 +236,7 @@ primeiro deploy: até lá, quem chegar antes consegue entrar no painel.
 | `node scripts/e2e-painel.mjs` | **Painel**: 6 checks — Entrar abre a sala em outra aba, o ícone copia o link |
 | `JANELA=1 node scripts/turma-grava-firefox.mjs` | **Gravação no Firefox**: 3 checks — avisa que não chega a 30 quadros, respeita quem desiste, salva em 1080p |
 | `node scripts/e2e-turma-arquivos.mjs` | **Arquivos no grupo**: 19 checks — Ctrl+V de verdade, bytes iguais, recusas, imagem fluindo durante o envio |
+| `node scripts/e2e-turma-chat.mjs` | **Mensagens por cima do palco**: 15 checks — posição medida em computador, celular e tela cheia |
 | `node scripts/turma-lotacao.mjs` | **Turma cheia**: 3 checks — entram 10, a 11ª recebe aviso claro e ninguém cai |
 | `node scripts/e2e-1080.mjs` | **Full HD medido**: computador ↔ computador e computador ↔ celular; com `RELAY=1`, também estreita a internet para 900 kbps e confere a volta para 720p. `CAMERA=x.mjpeg` usa vídeo real |
 | `STRESS=N npm run test:e2e` | O mesmo + N ciclos completos da escada nos dois lados ao mesmo tempo, vídeo vivo ao fim de cada ciclo |

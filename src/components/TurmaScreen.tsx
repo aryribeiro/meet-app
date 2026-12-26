@@ -239,12 +239,21 @@ function RecordingClock({ since }: { since: number }) {
   return <>{s >= 3600 ? `${Math.floor(s / 3600)}:` : ""}{two(Math.floor(s / 60) % 60)}:{two(s % 60)}</>;
 }
 
+/**
+ * Mensagens por cima do palco, no rodapé, sem encolher a imagem. Para quem apresenta, coluna à
+ * direita: ele lê e responde falando. No celular em pé sobra altura: ficam logo abaixo do palco.
+ */
 function Chat({
+  place,
+  className,
   messages,
   onSend,
   onSendFile,
   onNotice,
 }: {
+  place: "rodape" | "lateral";
+  /** Onde o painel fica; a aparência é daqui. */
+  className: string;
   messages: TurmaMessage[];
   onSend: (text: string) => boolean;
   onSendFile: (file: File) => void;
@@ -268,8 +277,9 @@ function Chat({
   return (
     <section
       ref={box}
+      data-turma-chat={place}
       aria-label="Mensagens da reunião"
-      className="flex h-64 w-full flex-col rounded-xl border border-[color:var(--color-line)] bg-[color:var(--color-panel)]"
+      className={`flex flex-col overflow-hidden rounded-xl bg-black/70 text-white ring-1 ring-white/15 backdrop-blur-sm [&_[data-admin-tag]]:text-sky-300 ${className}`}
     >
       <ul
         ref={list}
@@ -277,22 +287,22 @@ function Chat({
           const el = e.currentTarget;
           atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
         }}
-        className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-4 py-3 text-sm"
+        className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-3 py-2 text-sm deitado:gap-1 deitado:py-1"
       >
         {messages.length === 0 && (
-          <li className="m-auto text-[color:var(--color-ink-dim)]">Todos da reunião recebem as mensagens e os arquivos (📎 ou Ctrl+V). Nada fica guardado.</li>
+          <li className="m-auto text-white/70 deitado:text-xs">Todos da reunião recebem as mensagens e os arquivos (📎 ou Ctrl+V). Nada fica guardado.</li>
         )}
         {messages.map((m) => (
           <li key={m.id} data-turma-msg className="break-words">
             {m.professor && <AdminTag />}
-            <strong className={m.mine ? "text-[color:var(--color-brand)]" : ""}>{m.from}:</strong>{" "}
+            <strong className={m.mine ? "text-sky-300" : ""}>{m.from}:</strong>{" "}
             {m.file ? <FileBody name={m.text} file={m.file} mine={m.mine} /> : <span className="whitespace-pre-wrap">{m.text}</span>}
           </li>
         ))}
       </ul>
       {tray}
       <form
-        className="flex gap-2 border-t border-[color:var(--color-line)] p-2"
+        className="flex gap-2 border-t border-white/15 p-2 deitado:p-1"
         onSubmit={(e) => {
           e.preventDefault();
           atEnd.current = true;
@@ -319,7 +329,7 @@ function Chat({
           onClick={() => picker.current?.click()}
           title={`Enviar arquivo a todos (até ${Math.round(FILE_MAX_BYTES / 1024 / 1024)} MB)`}
           aria-label="Enviar arquivo a todos"
-          className="w-10 shrink-0 rounded-lg border border-[color:var(--color-line)] text-lg transition hover:bg-[color:var(--color-panel-2)]"
+          className="w-10 shrink-0 rounded-lg border border-white/20 text-lg transition hover:bg-white/10"
         >
           📎
         </button>
@@ -330,7 +340,7 @@ function Chat({
           maxLength={CHAT_MAX_CHARS}
           aria-label="Mensagem para todos"
           placeholder="Escreva para todos"
-          className="min-w-0 flex-1 rounded-lg border border-[color:var(--color-line)] bg-[color:var(--color-panel-2)] px-3 py-2 text-sm outline-none focus:border-[color:var(--color-brand)]"
+          className="min-w-0 flex-1 rounded-lg border border-white/20 bg-black/40 px-3 py-2 text-sm outline-none placeholder:text-white/60 focus:border-[color:var(--color-brand)]"
         />
         <button
           type="submit"
@@ -493,6 +503,43 @@ export function TurmaScreen({
       onClick={() => void (recordingSince === null ? turma.record() : turma.stopRecording())}
     />
   );
+  const chatButton = (
+    <RoundButton title={showChat ? "Esconder mensagens" : "Mostrar mensagens"} onClick={() => setShowChat(!showChat)}>
+      <span className="relative">
+        💬
+        {!showChat && unread > 0 && (
+          <span className="absolute -right-3 -top-2 rounded-full bg-[color:var(--color-brand)] px-1.5 text-xs">{unread}</span>
+        )}
+      </span>
+    </RoundButton>
+  );
+  // Quem apresenta lê ao lado da tela; os outros, por cima do rodapé, sem cobrir a webcam.
+  const side = showChat && Boolean(me?.screen);
+  const webcams = presenter?.screen ? professors.filter((p) => p.camera).length : 0;
+  const chat = showChat && (
+    <div
+      className={
+        side
+          ? `relative w-72 shrink-0 max-sm:h-64 max-sm:w-full ${full ? "self-stretch" : ""}`
+          : `pointer-events-none absolute inset-0 z-10 m-auto ${full ? "h-[min(100dvh,calc(100vw*9/16))] w-[min(100vw,calc(100dvh*16/9))] portrait:h-full" : `${STAGE} max-sm:static max-sm:h-64`}`
+      }
+    >
+      <Chat
+        place={side ? "lateral" : "rodape"}
+        className={
+          side
+            ? "absolute inset-0"
+            : `pointer-events-auto absolute left-[1.25%] max-h-[60%] ${
+                presenter?.screen ? "bottom-[2.2%]" : "bottom-9"
+              } ${webcams > 1 ? "w-[55%]" : webcams === 1 ? "w-[76%]" : "w-[97.5%]"} ${full ? "portrait:w-[97.5%]" : "max-sm:static max-sm:h-full max-sm:max-h-none max-sm:w-full"}`
+        }
+        messages={turma.messages}
+        onSend={turma.sendMessage}
+        onSendFile={turma.sendFile}
+        onNotice={turma.setNotice}
+      />
+    </div>
+  );
   const link = turma.state === "connecting" ? "Entrando…" : "Reconectando…";
   const note = "rounded-lg bg-[color:var(--color-panel)] px-4 py-2 text-sm deitado:py-1 deitado:text-xs";
 
@@ -575,17 +622,17 @@ export function TurmaScreen({
         className={
           full
             ? "fixed inset-0 z-40 flex items-center justify-center bg-black portrait:flex-col"
-            : "flex justify-center gap-3 max-sm:flex-col deitado:flex-row deitado:gap-1"
+            : "relative flex justify-center gap-3 max-sm:flex-col deitado:flex-row deitado:gap-1"
         }
       >
         {presenter?.screen ? (
           <div
             data-turma-screen
-            className={`relative aspect-video overflow-hidden bg-black ${full ? "w-[min(100vw,calc(100dvh*16/9))]" : `rounded-xl ring-1 ring-[color:var(--color-brand)] ${STAGE}`}`}
+            className={`relative aspect-video overflow-hidden bg-black ${full ? (side ? "w-[min(calc(100vw-18rem),calc(100dvh*16/9))]" : "w-[min(100vw,calc(100dvh*16/9))]") : `rounded-xl ring-1 ring-[color:var(--color-brand)] ${STAGE}`}`}
           >
             <Video track={presenter.screen} contain onLines={setLines} />
             <StageCorner lines={lines} hands={hands} />
-            <span className="absolute bottom-2 left-2 max-w-[50%] truncate rounded-lg bg-black/80 px-3 py-1 text-sm max-sm:text-xs">
+            <span className={`absolute ${showChat && !side ? "top-2" : "bottom-2"} left-2 max-w-[50%] truncate rounded-lg bg-black/80 px-3 py-1 text-sm max-sm:text-xs`}>
               🖥️ <AdminTag />
               {presenter.name}
             </span>
@@ -615,17 +662,19 @@ export function TurmaScreen({
             {turma.state === "connecting" ? "Entrando na reunião…" : "Aguardando o admin…"}
           </p>
         )}
+        {chat}
       </section>
 
       {full && (
         <div
           data-turma-full-controls
-          className={`fixed bottom-10 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-full bg-black/60 px-3 py-2 ring-1 ring-white/20 transition ${
+          className={`fixed ${showChat ? "top-4" : "bottom-10"} left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-full bg-black/60 px-3 py-2 ring-1 ring-white/20 transition ${
             controls ? "" : "pointer-events-none opacity-0"
           }`}
         >
           {micButton}
           {handButton}
+          {chatButton}
           {recordButton}
           <RoundButton title="Sair da tela cheia" onClick={closeFull}>
             ✕
@@ -652,14 +701,7 @@ export function TurmaScreen({
             {me?.screen ? "⏹️" : "🖥️"}
           </RoundButton>
         )}
-        <RoundButton title={showChat ? "Esconder mensagens" : "Mostrar mensagens"} onClick={() => setShowChat(!showChat)}>
-          <span className="relative">
-            💬
-            {!showChat && unread > 0 && (
-              <span className="absolute -right-3 -top-2 rounded-full bg-[color:var(--color-brand)] px-1.5 text-xs">{unread}</span>
-            )}
-          </span>
-        </RoundButton>
+        {chatButton}
         <TextButton
           icon="👥"
           label={showClass ? "Esconder convidados" : "Mostrar convidados"}
@@ -700,8 +742,6 @@ export function TurmaScreen({
           📞
         </RoundButton>
       </nav>
-
-      {showChat && <Chat messages={turma.messages} onSend={turma.sendMessage} onSendFile={turma.sendFile} onNotice={turma.setNotice} />}
 
       {showClass && (
         <section
