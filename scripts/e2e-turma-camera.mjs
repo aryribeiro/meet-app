@@ -100,6 +100,15 @@ try {
   await button(ana, "Ligar minha câmera").click();
   check("ao ligar, o vídeo volta a andar para todos", (await moving(admin, "Ana")) && (await moving(lucas, "Ana")));
   check("com uma câmera só aberta", (await lit(ana)) === 1, String(await lit(ana)));
+  await button(admin, "Foto do grupo").click();
+  await seen(ana.locator("[data-turma-photo]"), 3000);
+  await ana.waitForTimeout(700);
+  await button(ana, "Desligar minha câmera").click();
+  await ana.waitForTimeout(500);
+  check("desligar durante a contagem da foto apaga a luz na hora", (await lit(ana)) === 0, String(await lit(ana)));
+  const said = admin.getByText("Foto salva");
+  check("e ela não sai na foto", (await seen(said, 20000)) && (await said.innerText()).includes("2 pessoas"), await said.innerText().catch(String));
+  await button(ana, "Ligar minha câmera").click();
   await button(lucas, "Desligar minha câmera").click();
   check("no celular em pé também desliga", (await dark(lucas)) && (await noVideo(admin, "Lucas")));
 

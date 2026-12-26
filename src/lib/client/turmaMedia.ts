@@ -542,8 +542,12 @@ export async function selfPortrait(camera: MediaStreamTrack, at: number): Promis
     video.playsInline = true;
     video.srcObject = new MediaStream([copy]);
     await video.play();
-    await new Promise((r) => setTimeout(r, Math.max(0, at - Date.now())));
-    if (!video.videoWidth) return null;
+    // Desligou a câmera durante a contagem: a cópia apaga junto e não há foto.
+    do {
+      if (camera.readyState !== "live") return null;
+      await new Promise((r) => setTimeout(r, Math.min(100, Math.max(0, at - Date.now()))));
+    } while (Date.now() < at);
+    if (camera.readyState !== "live" || !video.videoWidth) return null;
     const canvas = document.createElement("canvas");
     canvas.width = video.videoWidth;
     canvas.height = video.videoHeight;
@@ -566,7 +570,7 @@ export async function stillFace(camera: MediaStreamTrack | undefined): Promise<s
     video.srcObject = new MediaStream([copy]);
     // Câmera que não responde não segura a mensagem.
     await Promise.race([video.play(), new Promise((r) => setTimeout(r, 1000))]);
-    if (!video.videoWidth) return null;
+    if (camera.readyState !== "live" || !video.videoWidth) return null;
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = FACE_SIDE;
     const ctx = canvas.getContext("2d", { alpha: false })!;
