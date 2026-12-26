@@ -75,6 +75,8 @@ Este é um web app de uso pessoal: o código é aberto para quem quiser implanta
   chegam dados e nenhum quadro.
 - **Miniaturas nítidas**: cada câmera sai em duas ou três definições, e o servidor manda a do
   tamanho em que a imagem aparece. Miniatura fora da tela não é enviada.
+- **Mutar um convidado**: botão sempre à vista no canto da miniatura. Cala só quem faz ruído; a pessoa
+  é avisada e continua podendo levantar a mão.
 - **Regras no servidor, não na tela**: "Mutar todos", liberar um convidado e tirar da reunião valem
   mesmo que o convidado mexa no navegador. Convidado entra calado e não apresenta tela. Recarregar a
   página não desfaz a decisão do admin; trocar de navegador ou usar janela anônima, sim,
@@ -229,7 +231,7 @@ primeiro deploy: até lá, quem chegar antes consegue entrar no painel.
 | `npm run test:video` | Geometria em Node puro: 6 checks (720×1280 é 720p; retrato detectado) |
 | `npm run test:e2e` | **Chamada real** (2 browsers, mídia fake): 56 checks — SAS igual nos dois lados, pixels de vídeo fluindo, fallback de foto por cor, troca de dispositivo, mutes, cada degrau da escada forçado e provado no encoder, na resolução que chega no outro lado (720p → 360p) e no badge, webchat (ida, volta, URL sem link, HTML hostil vira texto, 5000→2000), arquivos (bytes iguais por sha-256, exe recusado nos dois lados, nome hostil sanitizado, guarda do receptor), apresentação de tela (pixels chegam nos dois sentidos, som chega e toca, palco muda e volta, polling dorme de novo), celular em pé (rótulo 360p e quadro inteiro), tela cheia (cobre a janela, X e ESC devolvem, apresentação em cima, controles escondidos no celular), espelho (só na prévia, nunca no remoto), encerramento com câmera e microfone desligados |
 | `node scripts/e2e-ciclo.mjs` | Começo e fim: espera longa não cai, convidado atrasado conecta, encerrou = convidado na página inicial sem voltar à chamada |
-| `node scripts/e2e-turma.mjs` | **Aula real** (professora e 3 alunos): 32 checks — quem entra como quê, definição que chega, chave errada não abre nada, mutar todos e liberar um, aluno forçando microfone e tela por fora da página é recusado, quem foi mutado ou tirado não escapa recarregando, tela em 1080p, mensagens, encerramento |
+| `node scripts/e2e-turma.mjs` | **Aula real** (professora e 3 alunos): 35 checks — quem entra como quê, definição que chega, chave errada não abre nada, mutar todos e liberar um, aluno forçando microfone e tela por fora da página é recusado, quem foi mutado ou tirado não escapa recarregando, tela em 1080p, mensagens, encerramento |
 | `CANAL=chrome JANELA=1 node scripts/e2e-turma-midia.mjs` | **Entrada, mãos, foto e gravação**: 30 checks, conferindo os arquivos com o ffmpeg |
 | `node scripts/turma-grava-escondida.mjs` | **Gravação com o professor em outra aba**: quadros, som e imagem parada no trecho escondido |
 | `node scripts/e2e-turma-celular.mjs` | **Celular do convidado e tela cheia**: 24 checks — em pé, deitado, com apresentação e em tela cheia, o admin é sempre a maior imagem |

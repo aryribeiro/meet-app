@@ -203,7 +203,7 @@ try {
   await prof.locator('section[aria-label="Convidados"] [data-turma-tile]', { hasText: "✋" }).waitFor({ timeout: 8000 });
   const first = await prof.locator('section[aria-label="Convidados"] [data-turma-tile]').first().innerText();
   check("mão levantada aparece primeiro para a professora", first.includes("Aluno 2"), first);
-  await prof.getByRole("button", { name: "Deixar Aluno 2 falar" }).click({ force: true });
+  await prof.getByRole("button", { name: "Liberar o microfone de Aluno 2" }).click({ force: true });
   await a2.locator('button[aria-label="Abrir meu microfone"]:enabled').click({ timeout: 10000 });
   check("só o aluno liberado fala", (await until(() => micOf(prof, "Aluno 2"))) && !(await micOf(prof, "Aluno 1")));
   const late = await enter("Atrasado", `#s=${key}`);
@@ -213,11 +213,17 @@ try {
   await a1.locator('button[aria-label="Abrir meu microfone"]:enabled').click({ timeout: 10000 });
   check("liberou: o aluno volta a falar", await until(async () => (await received(prof))["Aluno 1/microphone"]?.sound));
 
-  await prof.getByRole("button", { name: "Cortar o microfone de Aluno 2" }).click({ force: true });
-  await until(async () => !(await micOf(prof, "Aluno 2")));
+  const mute = prof.getByRole("button", { name: "Mutar Aluno 2" });
+  await prof.mouse.move(5, 5);
+  check("o Mutar da miniatura fica à vista, sem passar o mouse", (await mute.innerText()) === "Mutar" && (await mute.evaluate((b) => getComputedStyle(b.parentElement).opacity)) === "1");
+  if (process.env.FOTO) await prof.screenshot({ path: `${process.env.FOTO}-mutar.png` });
+  await mute.click();
+  check("cala só quem faz ruído; o outro segue falando", (await until(async () => !(await micOf(prof, "Aluno 2")))) && (await received(prof))["Aluno 1/microphone"]?.sound);
+  check("e a pessoa é avisada", await a2.getByText("O admin desligou o seu microfone.").waitFor({ timeout: 8000 }).then(() => true, () => false));
+  if (process.env.FOTO) await prof.screenshot({ path: `${process.env.FOTO}-liberar.png` });
   await reload(a2, "Aluno 2");
   await a2.locator('main[data-turma-state="connected"]').waitFor({ timeout: 30000 });
-  check("quem teve o microfone cortado continua sem ele ao recarregar", await a2.getByRole("button", { name: "O admin desligou os microfones" }).isDisabled());
+  check("quem teve o microfone cortado continua sem ele ao recarregar", await a2.getByRole("button", { name: "O admin desligou o seu microfone" }).isDisabled());
   check("recarregar não duplica o aluno", await prof.locator(`[data-turma-count="${ALUNOS + 1}"]`).waitFor({ timeout: 15000 }).then(() => true, () => false));
   // Pega a entrada com o microfone livre, espera o professor travar e só então entra com ela.
   let release;

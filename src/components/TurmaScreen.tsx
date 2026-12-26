@@ -446,16 +446,19 @@ export function TurmaScreen({
 
   const moderation = (p: TurmaPerson) =>
     professor && (
-      <div className="absolute right-1 top-1 flex gap-1 opacity-0 transition focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100">
+      <div className="absolute right-1 top-1 flex flex-row-reverse gap-1">
+        {/* Sempre à vista: quem faz ruído precisa ser calado num clique. */}
         <button
           type="button"
           disabled={busy}
-          title={p.micAllowed ? `Cortar o microfone de ${p.name}` : `Deixar ${p.name} falar`}
-          aria-label={p.micAllowed ? `Cortar o microfone de ${p.name}` : `Deixar ${p.name} falar`}
+          title={p.micAllowed ? `Mutar ${p.name}` : `Liberar o microfone de ${p.name}`}
+          aria-label={p.micAllowed ? `Mutar ${p.name}` : `Liberar o microfone de ${p.name}`}
           onClick={() => void control(p.micAllowed ? "travar" : "liberar", p.id)}
-          className="rounded bg-black/70 px-1.5 py-0.5 text-sm hover:bg-black"
+          className={`rounded px-2 py-1 text-xs font-semibold text-white disabled:opacity-50 ${
+            p.micAllowed ? "bg-black/70 hover:bg-black" : "bg-[color:var(--color-danger)]/80 hover:brightness-110"
+          }`}
         >
-          <MicIcon off={p.micAllowed} />
+          {p.micAllowed ? "Mutar" : "Liberar"}
         </button>
         <button
           type="button"
@@ -463,7 +466,7 @@ export function TurmaScreen({
           title={`Tirar ${p.name} da reunião`}
           aria-label={`Tirar ${p.name} da reunião`}
           onClick={() => window.confirm(`Tirar ${p.name} da reunião? Neste navegador, a pessoa não entra mais nesta reunião.`) && void control("remover", p.id)}
-          className="rounded bg-black/70 px-1.5 py-0.5 text-sm hover:bg-black"
+          className="rounded bg-black/70 px-2 py-1 text-xs opacity-0 transition hover:bg-black focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
         >
           ✕
         </button>
@@ -474,7 +477,7 @@ export function TurmaScreen({
     <RoundButton
       on={Boolean(me?.micOn)}
       disabled={!canOpenMic || turma.state !== "connected"}
-      title={!canOpenMic ? "O admin desligou os microfones" : me?.micOn ? "Desligar meu microfone" : "Abrir meu microfone"}
+      title={!canOpenMic ? (micsLocked ? "O admin desligou os microfones" : "O admin desligou o seu microfone") : me?.micOn ? "Desligar meu microfone" : "Abrir meu microfone"}
       onClick={() => void turma.toggleMic()}
     >
       <MicIcon off={!me?.micOn} />
@@ -560,9 +563,6 @@ export function TurmaScreen({
         {turma.state !== "connected" && (
           <span className="text-[color:var(--color-warn)]">{link}</span>
         )}
-        <span className="ml-auto text-[color:var(--color-ok)]" title="Voz, imagem, tela e mensagens saem cifradas do seu aparelho">
-          🔒 Protegida de ponta a ponta
-        </span>
         {professor && (
           <button
             type="button"
@@ -572,7 +572,7 @@ export function TurmaScreen({
                 setTimeout(() => setCopied(false), 2000);
               })
             }
-            className="rounded-lg border border-[color:var(--color-line)] px-3 py-1 hover:bg-[color:var(--color-panel-2)]"
+            className="ml-auto rounded-lg border border-[color:var(--color-line)] px-3 py-1 hover:bg-[color:var(--color-panel-2)]"
           >
             {copied ? "Copiado!" : "Copiar link dos convidados"}
           </button>
@@ -608,11 +608,11 @@ export function TurmaScreen({
           {notice}
         </p>
       )}
-      {!professor && micsLocked && (
+      {!professor && me && (micsLocked || !me.micAllowed) && (
         <p role="status" data-turma-locked className={note}>
-          {me?.micAllowed
+          {me.micAllowed
             ? "O admin liberou o seu microfone: pode falar."
-            : "O admin desligou os microfones. Levante a mão ✋ para falar."}
+            : `O admin desligou ${micsLocked ? "os microfones" : "o seu microfone"}. Levante a mão ✋ para falar.`}
         </p>
       )}
       </div>
