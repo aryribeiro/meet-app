@@ -118,6 +118,7 @@ try {
   const recording = await seen(admin.getByText("Gravando no seu computador"));
   check("antes da queda, o admin apresenta e grava", recording && (await seen(button(admin, "Parar de apresentar"))));
   await admin.waitForTimeout(3000);
+  check("e segue gravando até a queda", await button(admin, "Parar de gravar").isVisible(), (await admin.locator("[role=status]").allInnerTexts()).join(" | "));
 
   console.log(`— O admin fica ${OUTAGE_MS / 1000} s sem internet —`);
   await net(admin, false);
@@ -135,7 +136,8 @@ try {
   check("as mensagens de antes continuam na tela", await reads(admin, "antes da queda"));
   check("o arquivo recebido ainda abre", (await file(admin).evaluate(async (a) => (await fetch(a.href)).text()).catch(String)) === "conteudo da apostila");
   check("ele é avisado do que precisa recomeçar", await seen(admin.getByText("Apresente a tela de novo. A gravação parou na queda e o arquivo foi salvo")));
-  check("o arquivo da gravação tem conteúdo", (await admin.evaluate(async () => (await window.__arquivo.getFile()).size)) > 10_000);
+  const size = await admin.evaluate(async () => (await window.__arquivo.getFile()).size);
+  check("o arquivo da gravação tem conteúdo", size > 10_000, String(size));
   await button(admin, "Liberar chat").click();
   await seen(button(admin, "Travar chat"));
   await say(admin, "voltei");

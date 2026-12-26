@@ -2,7 +2,7 @@
 
 // Tela da reunião: o admin (ou a tela que ele apresenta) em destaque, os convidados em miniaturas.
 // Miniatura nunca é ampliada além do que chega: é a ampliação que quadricula.
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { Track } from "livekit-client";
 import type { PreCallResult } from "@/components/PreCall";
 import type { TurmaSession } from "@/app/sala/[id]/page";
@@ -12,6 +12,9 @@ import { useMirrorPreference } from "@/lib/client/mirror";
 import { captionText, useTurma, type TurmaMessage, type TurmaPerson } from "@/lib/client/useTurma";
 import { fetchRetry } from "@/lib/client/retry";
 import { canRecord } from "@/lib/client/turmaMedia";
+import { CamIcon } from "@/components/CamIcon";
+import { DevicePicker } from "@/components/DevicePicker";
+import { listDevices } from "@/lib/client/media";
 import { FileBody, useFileTray } from "@/components/ChatFiles";
 import { CHAT_MAX_CHARS, FILE_MAX_BYTES } from "@/lib/shared/constants";
 import { callsAdmin, captionsAt, withoutCall } from "@/lib/shared/turma";
@@ -20,6 +23,10 @@ import { isPortrait, shownLines } from "@/lib/shared/video";
 /** Largura do palco: o que couber na altura. Celular deitado: a altura inteira. */
 const STAGE =
   "w-full max-w-[calc((100vh-19rem)*16/9)] max-sm:max-w-none deitado:max-w-[calc((100dvh-0.5rem)*16/9)]";
+
+/** O topo acompanha as bordas do palco: `--n` palcos lado a lado mais `--mais` da coluna do chat. */
+const TOP =
+  "mx-auto w-full max-w-[calc((100vh-19rem)*16/9*var(--n)+var(--mais))] max-sm:max-w-none deitado:max-w-none";
 
 /** Uma oscilação curta não troca a imagem pela foto. */
 const FROZEN_MS = 3000;
@@ -175,7 +182,7 @@ function RoundButton({
       aria-label={title}
       disabled={disabled}
       onClick={onClick}
-      className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-xl transition disabled:opacity-40 deitado:h-11 deitado:w-11 ${
+      className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-xl transition disabled:opacity-40 deitado:h-11 deitado:min-h-9 deitado:w-11 deitado:shrink ${
         danger
           ? "bg-[color:var(--color-danger)] text-white hover:brightness-110"
           : on
@@ -211,7 +218,7 @@ function TextButton({
       aria-label={title}
       disabled={disabled}
       onClick={onClick}
-      className={`h-12 shrink-0 rounded-full px-4 text-sm disabled:opacity-50 deitado:h-11 deitado:w-11 deitado:px-0 deitado:text-xl ${
+      className={`h-12 shrink-0 rounded-full px-4 text-sm disabled:opacity-50 deitado:h-11 deitado:min-h-9 deitado:w-11 deitado:shrink deitado:px-0 deitado:text-xl ${
         alert ? "bg-[color:var(--color-danger)]/80 text-white" : "bg-[color:var(--color-panel-2)] hover:bg-[color:var(--color-line)]"
       }`}
     >
@@ -511,6 +518,49 @@ function Captions({
   );
 }
 
+/** Troca de câmera, microfone e saída de som sem sair da reunião. */
+function Devices({ turma, stream, onClose }: { turma: ReturnType<typeof useTurma>; stream: MediaStream; onClose: () => void }) {
+  const [list, setList] = useState<Awaited<ReturnType<typeof listDevices>>>({ cams: [], mics: [], speakers: [] });
+  const [, refresh] = useState(0);
+  useEffect(() => {
+    let left = false;
+    const load = () => void listDevices().then((d) => !left && setList(d));
+    load();
+    navigator.mediaDevices.addEventListener("devicechange", load);
+    return () => {
+      left = true;
+      navigator.mediaDevices.removeEventListener("devicechange", load);
+    };
+  }, []);
+  const using = (kind: string) => stream.getTracks().find((t) => t.kind === kind)?.getSettings().deviceId ?? "";
+  const change = (job: Promise<unknown>) => void job.finally(() => refresh((n) => n + 1));
+  const camera = using("video");
+  return (
+    <section aria-label="Câmera, microfone e som" className="mx-auto w-full max-w-sm space-y-3 rounded-xl border border-[color:var(--color-line)] bg-[color:var(--color-panel)] p-4 deitado:fixed deitado:inset-y-1 deitado:right-14 deitado:z-30 deitado:overflow-y-auto">
+      <div className="flex items-center justify-between">
+        <p className="font-semibold">Câmera, microfone e som</p>
+        <button type="button" onClick={onClose} aria-label="Fechar" className="rounded-lg border border-[color:var(--color-line)] px-2 py-1 text-sm hover:bg-[color:var(--color-panel-2)]">
+          ✕
+        </button>
+      </div>
+      <DevicePicker
+        cams={list.cams}
+        mics={list.mics}
+        speakers={list.speakers}
+        camId={camera}
+        micId={using("audio")}
+        speakerId={turma.speakerId || "default"}
+        // Escolher uma câmera a ligaria: com ela desligada, a lista não aparece.
+        showCamera={camera !== ""}
+        disabled={turma.state !== "connected"}
+        onCam={(id) => change(turma.swapDevice("video", id))}
+        onMic={(id) => change(turma.swapDevice("audio", id))}
+        onSpeaker={(id) => change(turma.chooseSpeaker(id))}
+      />
+    </section>
+  );
+}
+
 export function TurmaScreen({
   roomId,
   hostToken,
@@ -536,6 +586,7 @@ export function TurmaScreen({
   const [mirror] = useMirrorPreference();
   const [showClass, setShowClass] = useState(true);
   const [showChat, setShowChat] = useState(false);
+  const [showDevices, setShowDevices] = useState(false);
   /** O que chegou com as mensagens abertas já foi visto: não volta como legenda. */
   const [closedAt, setClosedAt] = useState(0);
   const [replying, setReplying] = useState(false);
@@ -653,6 +704,11 @@ export function TurmaScreen({
       <MicIcon off={!me?.micOn} />
     </RoundButton>
   );
+  const camButton = (
+    <RoundButton on={Boolean(me?.camera)} disabled={turma.state !== "connected"} title={me?.camera ? "Desligar minha câmera" : "Ligar minha câmera"} onClick={() => void turma.toggleCam()}>
+      <CamIcon off={!me?.camera} />
+    </RoundButton>
+  );
   // A guia silenciada pelo navegador calaria também o resto; aqui é só o som da reunião.
   const speakerButton = professor && (
     <RoundButton on={turma.speakerOn} title={turma.speakerOn ? "Silenciar o som que recebo" : "Voltar a ouvir"} onClick={turma.toggleSpeaker}>
@@ -694,7 +750,7 @@ export function TurmaScreen({
   );
   // Quem apresenta lê ao lado da tela; os outros, por cima do rodapé, sem cobrir a webcam.
   const side = showChat && Boolean(me?.screen);
-  const webcams = presenter?.screen ? professors.filter((p) => p.camera).length : 0;
+  const webcams = presenter?.screen ? professors.length : 0;
   // O admin vê o que chega marcado com @admin; o convidado, só o admin: conversa alheia distrai.
   const captioned = useMemo(
     () => turma.messages.filter((m) => !m.mine && m.at > closedAt && (professor || m.professor)),
@@ -750,7 +806,10 @@ export function TurmaScreen({
       onPointerDown={wake}
       className="mx-auto flex min-h-dvh w-full max-w-[1600px] flex-col gap-3 p-3 deitado:gap-1 deitado:p-1 deitado:pr-14"
     >
-      <header className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm deitado:order-last">
+      <header
+        className={`flex flex-wrap items-center gap-x-4 gap-y-1 text-sm deitado:order-last ${TOP}`}
+        style={{ "--n": presenter?.screen ? 1 : Math.max(1, professors.length), "--mais": `${side ? 18.75 : presenter?.screen ? 0 : 0.75 * Math.max(0, professors.length - 1)}rem` } as CSSProperties}
+      >
         <h1 className="text-xl font-bold">🎥 Meet App!</h1>
         <span data-turma-count={people.length} className="text-[color:var(--color-ink-dim)]">
           {students.length} {students.length === 1 ? "convidado" : "convidados"}
@@ -842,11 +901,9 @@ export function TurmaScreen({
             </span>
             {/* Mesmo canto e mesma proporção da gravação (recordLayout): quem apresenta fica na ponta. */}
             <div data-turma-webcam className="absolute bottom-[2.2%] right-[1.25%] flex w-full flex-row-reverse gap-[1.25%] *:w-[11.25%]">
-              {[presenter, ...professors.filter((p) => p !== presenter)]
-                .filter((p) => p.camera)
-                .map((p) => (
-                  <PersonTile key={p.id} p={p} mirror={mirror} round />
-                ))}
+              {[presenter, ...professors.filter((p) => p !== presenter)].map((p) => (
+                <PersonTile key={p.id} p={p} mirror={mirror} round />
+              ))}
             </div>
           </div>
         ) : professors.length > 0 ? (
@@ -877,6 +934,7 @@ export function TurmaScreen({
           }`}
         >
           {micButton}
+          {camButton}
           {speakerButton}
           {handButton}
           {chatButton}
@@ -890,9 +948,10 @@ export function TurmaScreen({
       <nav
         aria-label="Controles"
         hidden={full}
-        className="flex flex-wrap items-center justify-center gap-2 [&[hidden]]:hidden deitado:fixed deitado:inset-y-1 deitado:right-1 deitado:z-30 deitado:flex-col deitado:flex-nowrap deitado:justify-center-safe deitado:gap-1 deitado:overflow-y-auto"
+        className="flex flex-wrap items-center justify-center gap-2 [&[hidden]]:hidden deitado:fixed deitado:inset-y-1 deitado:right-1 deitado:z-30 deitado:flex-col deitado:flex-nowrap deitado:justify-center-safe deitado:gap-0.5 deitado:overflow-y-auto"
       >
         {micButton}
+        {camButton}
         {speakerButton}
         {handButton}
         <RoundButton title="Tela cheia" disabled={professors.length === 0} onClick={openFull}>
@@ -954,10 +1013,15 @@ export function TurmaScreen({
           </RoundButton>
         )}
         {recordButton}
+        <RoundButton title="Câmera, microfone e som" onClick={() => setShowDevices(!showDevices)}>
+          ⚙️
+        </RoundButton>
         <RoundButton danger title={professor ? "Encerrar a reunião" : "Sair da reunião"} onClick={() => void leave()}>
           📞
         </RoundButton>
       </nav>
+
+      {showDevices && !full && <Devices turma={turma} stream={profile.stream} onClose={() => setShowDevices(false)} />}
 
       {showClass && (
         <section

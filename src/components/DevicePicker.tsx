@@ -16,6 +16,9 @@ export function DevicePicker({
   disabled = false,
   onCam,
   onMic,
+  speakers = [],
+  speakerId = "",
+  onSpeaker,
 }: {
   cams: MediaDeviceOption[];
   mics: MediaDeviceOption[];
@@ -25,6 +28,10 @@ export function DevicePicker({
   disabled?: boolean;
   onCam: (id: string) => void;
   onMic: (id: string) => void;
+  /** Só no grupo, e só onde o navegador deixa escolher. */
+  speakers?: MediaDeviceOption[];
+  speakerId?: string;
+  onSpeaker?: (id: string) => void;
 }) {
   if (mics.length === 0 && cams.length === 0) return null;
   return (
@@ -56,6 +63,18 @@ export function DevicePicker({
             className={selectClass}
           >
             {cams.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {onSpeaker && speakers.length > 0 && (
+        <label className="block space-y-1">
+          <span className="text-sm text-[color:var(--color-ink-dim)]">🔊 Saída de som</span>
+          <select value={speakerId} disabled={disabled} onChange={(e) => onSpeaker(e.target.value)} className={selectClass}>
+            {speakers.map((d) => (
               <option key={d.id} value={d.id}>
                 {d.label}
               </option>

@@ -82,15 +82,17 @@ export interface MediaDeviceOption {
 }
 
 /**
- * Lista câmeras e microfones. Os rótulos só existem depois de uma permissão de
+ * Lista câmeras, microfones e saídas de som (só onde o navegador deixa escolher). Os rótulos só existem depois de uma permissão de
  * mídia concedida — por isso chamar após o primeiro getUserMedia.
  */
 export async function listDevices(): Promise<{
   cams: MediaDeviceOption[];
   mics: MediaDeviceOption[];
+  speakers: MediaDeviceOption[];
 }> {
   const cams: MediaDeviceOption[] = [];
   const mics: MediaDeviceOption[] = [];
+  const speakers: MediaDeviceOption[] = [];
   try {
     const devices = await navigator.mediaDevices.enumerateDevices();
     for (const d of devices) {
@@ -99,12 +101,14 @@ export async function listDevices(): Promise<{
         cams.push({ id: d.deviceId, label: d.label || `Câmera ${cams.length + 1}` });
       } else if (d.kind === "audioinput") {
         mics.push({ id: d.deviceId, label: d.label || `Microfone ${mics.length + 1}` });
+      } else if (d.kind === "audiooutput" && "setSinkId" in HTMLMediaElement.prototype) {
+        speakers.push({ id: d.deviceId, label: d.label || `Saída de som ${speakers.length + 1}` });
       }
     }
   } catch {
     // enumeração bloqueada — seletor simplesmente não aparece
   }
-  return { cams, mics };
+  return { cams, mics, speakers };
 }
 
 // ——— Perfis de envio ———

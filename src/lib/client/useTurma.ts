@@ -18,7 +18,7 @@ import {
   type RemoteTrack,
   type RemoteTrackPublication,
 } from "livekit-client";
-import { captureScreen } from "@/lib/client/media";
+import { cameraConstraints, captureScreen } from "@/lib/client/media";
 import {
   PHOTO_COUNTDOWN_MS,
   PHOTO_TOPIC,
@@ -190,6 +190,13 @@ export function useTurma(opts: TurmaOptions) {
   /** Microfone como estava antes da queda: quem estava calado volta calado. */
   const talking = useRef(professor);
   const entered = useRef(false);
+  /** A câmera usada por último: religar volta nela. */
+  const lastCam = useRef<string | undefined>(undefined);
+  /** Um clique de câmera ou microfone por vez. */
+  const swapping = useRef(false);
+  /** Saída de som escolhida ("" = a padrão do sistema). */
+  const sinkRef = useRef("");
+  const [speakerId, setSpeakerId] = useState("");
   /** O que a queda interrompeu e só a pessoa pode recomeçar. */
   const lost = useRef({ screen: false, recording: false });
   /** Arquivos recebidos. Fora da lista de mensagens: o teto vale mesmo para arquivo cuja mensagem já saiu dela. */
@@ -234,6 +241,7 @@ export function useTurma(opts: TurmaOptions) {
       // Camada que ninguém está vendo deixa de ser enviada.
       dynacast: true,
       stopLocalTrackOnUnpublish: false,
+      ...(sinkRef.current ? { audioOutput: { deviceId: sinkRef.current } } : {}),
       encryption: { keyProvider, worker },
     });
     roomRef.current = room;
@@ -451,19 +459,8 @@ export function useTurma(opts: TurmaOptions) {
         showMe();
         refresh();
         const camera = stream.getVideoTracks()[0];
-        if (camera) {
-          const size = professor ? TURMA_TEACHER : TURMA_STUDENT;
-          await camera
-            .applyConstraints({ width: { ideal: size.width }, height: { ideal: size.height }, frameRate: { ideal: size.fps } })
-            .catch(() => undefined);
-          await room.localParticipant.publishTrack(camera, {
-            source: Track.Source.Camera,
-            videoCodec: "vp8",
-            simulcast: true,
-            videoEncoding: preset(size).encoding,
-            videoSimulcastLayers: professor ? [preset(TURMA_THUMB), preset(TURMA_STUDENT)] : [preset(TURMA_THUMB)],
-          });
-        }
+        // Quem desligou a câmera antes da queda volta com ela desligada.
+        if (camera) await publishCamera(room, camera, professor);
         // O aluno entra calado; quem dá aula já entra falando.
         if (returning) {
           // Um convidado pode ter perdido a permissão enquanto esteve fora: volta calado.
@@ -517,6 +514,78 @@ export function useTurma(opts: TurmaOptions) {
       setNotice("O admin desligou os microfones. Levante a mão para falar.");
     }
   }, [stream]);
+
+  /** Encerrar de verdade apaga a luz da câmera; só esconder a imagem deixaria a luz acesa. */
+  const releaseCamera = useCallback(() => {
+    for (const t of stream.getVideoTracks()) {
+      lastCam.current = t.getSettings().deviceId;
+      stream.removeTrack(t);
+      t.stop();
+    }
+  }, [stream]);
+
+  /** Abre a câmera ou o microfone pedido e o põe no lugar do atual, sem interromper a reunião. */
+  const swapDevice = useCallback(
+    async (kind: "audio" | "video", deviceId?: string) => {
+      const room = roomRef.current;
+      if (!room || swapping.current) return;
+      swapping.current = true;
+      const pub = room.localParticipant.getTrackPublication(kind === "audio" ? Track.Source.Microphone : Track.Source.Camera) as LocalTrackPublication | undefined;
+      try {
+        const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true, ...(deviceId ? { deviceId: { exact: deviceId } } : {}) };
+        // Celular não abre duas câmeras ao mesmo tempo: a atual sai antes.
+        if (kind === "video") releaseCamera();
+        const open = (id?: string) => navigator.mediaDevices.getUserMedia(kind === "audio" ? { audio } : { video: cameraConstraints(id) });
+        const got = await open(deviceId).catch((e: unknown) => {
+          // A câmera de antes pode ter sido desconectada: serve a que houver.
+          if (kind === "audio" || !deviceId) throw e;
+          return open();
+        });
+        const next = got.getTracks()[0]!;
+        // Saiu ou caiu enquanto o navegador abria o aparelho.
+        if (roomRef.current !== room || room.state === ConnectionState.Disconnected) return next.stop();
+        if (kind === "audio") {
+          // Quem está mudo troca de microfone mudo, sem um instante de som.
+          next.enabled = Boolean(pub && !pub.isMuted);
+          for (const old of stream.getAudioTracks()) {
+            stream.removeTrack(old);
+            old.stop();
+          }
+          stream.addTrack(next);
+          return void (await pub?.track?.replaceTrack(next, true));
+        }
+        stream.addTrack(next);
+        if (!pub?.track) return await publishCamera(room, next, professor);
+        await fitCamera(next, professor);
+        await pub.track.replaceTrack(next, true);
+        await pub.unmute();
+      } catch {
+        if (kind === "video") await pub?.mute().catch(() => undefined);
+        setNotice(kind === "audio" ? "Não conseguimos usar esse microfone." : "Não conseguimos abrir a câmera. Veja se outro programa está usando ou se o navegador tem permissão.");
+      } finally {
+        swapping.current = false;
+      }
+    },
+    [professor, releaseCamera, stream],
+  );
+
+  const toggleCam = useCallback(async () => {
+    const pub = roomRef.current?.localParticipant.getTrackPublication(Track.Source.Camera) as LocalTrackPublication | undefined;
+    if (!pub || pub.isMuted) return swapDevice("video", lastCam.current);
+    if (swapping.current) return;
+    await pub.mute();
+    releaseCamera();
+  }, [releaseCamera, swapDevice]);
+
+  const chooseSpeaker = useCallback(async (deviceId: string) => {
+    try {
+      await roomRef.current?.switchActiveDevice("audiooutput", deviceId);
+      sinkRef.current = deviceId;
+      setSpeakerId(deviceId);
+    } catch {
+      setNotice("Não conseguimos usar essa saída de som.");
+    }
+  }, []);
 
   const toggleSpeaker = useCallback(() => {
     speakerRef.current = !speakerRef.current;
@@ -685,6 +754,7 @@ export function useTurma(opts: TurmaOptions) {
             text: captionText(m),
             photo: m.photo ?? profiles.current.get(m.who),
           })),
+        (identity) => profiles.current.get(identity),
       );
       if (!rec) return;
       recordingRef.current = rec;
@@ -723,7 +793,7 @@ export function useTurma(opts: TurmaOptions) {
     (window as unknown as Record<string, unknown>)["__turmaQA"] = { room: () => roomRef.current, startScreen, stopScreen };
   }, [startScreen, stopScreen]);
 
-  return { people, state, entered: entered.current, micsLocked, entryLocked, chatLocked, photoAt, takePhoto, recordingSince, record, stopRecording, messages, notice, setNotice, toggleMic, toggleHand, speakerOn, toggleSpeaker, startScreen, stopScreen, sendMessage, sendFile };
+  return { people, state, entered: entered.current, micsLocked, entryLocked, chatLocked, photoAt, takePhoto, recordingSince, record, stopRecording, messages, notice, setNotice, toggleMic, toggleCam, swapDevice, chooseSpeaker, speakerId, toggleHand, speakerOn, toggleSpeaker, startScreen, stopScreen, sendMessage, sendFile };
 }
 
 const applySpeaker = (on: boolean) => {
@@ -755,6 +825,24 @@ async function tuneScreen(room: Room): Promise<void> {
   await track?.mediaStreamTrack
     .applyConstraints({ width: { max: TURMA_SCREEN_SEND.width }, height: { max: TURMA_SCREEN_SEND.height } })
     .catch(() => undefined);
+}
+
+const fitCamera = (camera: MediaStreamTrack, professor: boolean) => {
+  const size = professor ? TURMA_TEACHER : TURMA_STUDENT;
+  return camera
+    .applyConstraints({ width: { ideal: size.width }, height: { ideal: size.height }, frameRate: { ideal: size.fps } })
+    .catch(() => undefined);
+};
+
+async function publishCamera(room: Room, camera: MediaStreamTrack, professor: boolean): Promise<void> {
+  await fitCamera(camera, professor);
+  await room.localParticipant.publishTrack(camera, {
+    source: Track.Source.Camera,
+    videoCodec: "vp8",
+    simulcast: true,
+    videoEncoding: preset(professor ? TURMA_TEACHER : TURMA_STUDENT).encoding,
+    videoSimulcastLayers: professor ? [preset(TURMA_THUMB), preset(TURMA_STUDENT)] : [preset(TURMA_THUMB)],
+  });
 }
 
 async function publishMic(room: Room, stream: MediaStream): Promise<void> {

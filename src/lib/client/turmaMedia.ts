@@ -3,7 +3,7 @@
 import { RemoteVideoTrack, Track, type ByteStreamReader, type LocalTrack, type Participant, type RemoteTrack, type Room } from "livekit-client";
 import { Mp4Index } from "@/lib/shared/mp4";
 import { frameLines, isPortrait } from "@/lib/shared/video";
-import { FACE_MAX_CHARS, FACE_SIDE, RECORD_FACE, RECORD_GAP, RECORD_HEIGHT, RECORD_WIDTH, TURMA_PHOTO_SIDE, TURMA_PROFESSOR, jpegSize, recordLayout, wrapLines } from "@/lib/shared/turma";
+import { FACE_MAX_CHARS, FACE_SIDE, RECORD_FACE, RECORD_GAP, RECORD_HEIGHT, RECORD_WIDTH, TURMA_PHOTO_SIDE, TURMA_PROFESSOR, jpegSize, recordLayout, shownName, wrapLines } from "@/lib/shared/turma";
 
 /** Só os outros convidados: o que não foi marcado com @admin nem chega ao navegador do admin. */
 export const guestsOf = (room: Room): string[] => [...room.remoteParticipants.values()].filter((p) => !isProfessor(p)).map((p) => p.identity);
@@ -249,6 +249,8 @@ export async function startRecording(
   announce: () => Promise<void>,
   onError: () => void,
   captions: () => RecordedCaption[],
+  /** Foto escolhida ao entrar: fica no lugar da câmera desligada. */
+  photoUrl: (identity: string) => string | undefined,
 ): Promise<Recording | null> {
   const mime = FORMATS.find((f) => MediaRecorder.isTypeSupported(f));
   if (!mime) throw new Error("Este navegador não grava vídeo.");
@@ -278,17 +280,26 @@ export async function startRecording(
   const ctx = canvas.getContext("2d", { alpha: false })!;
   ctx.imageSmoothingQuality = "high";
   // A câmera deste computador entra em 1080p; a que vai para os convidados continua em 720p.
-  const mine = videoTrack(room.localParticipant, Track.Source.Camera)?.mediaStreamTrack.clone() ?? null;
-  await mine
-    ?.applyConstraints({ width: { ideal: RECORD_WIDTH }, height: { ideal: RECORD_HEIGHT }, frameRate: { ideal: FPS } })
-    .catch(() => undefined);
+  let mine: MediaStreamTrack | null = null;
+  let mineOf: MediaStreamTrack | null = null;
   const self = document.createElement("video");
   self.muted = true;
   self.playsInline = true;
-  if (mine) {
-    self.srcObject = new MediaStream([mine]);
+  /** Desligou, religou ou trocou de câmera: a cópia vai junto, senão a luz ficaria acesa. */
+  const followCamera = async () => {
+    const source = videoTrack(room.localParticipant, Track.Source.Camera)?.mediaStreamTrack ?? null;
+    if (source === mineOf) return;
+    mineOf = source;
+    mine?.stop();
+    mine = source?.clone() ?? null;
+    self.srcObject = mine && new MediaStream([mine]);
+    if (!mine) return;
+    await mine
+      .applyConstraints({ width: { ideal: RECORD_WIDTH }, height: { ideal: RECORD_HEIGHT }, frameRate: { ideal: FPS } })
+      .catch(() => undefined);
     await self.play().catch(() => undefined);
-  }
+  };
+  await followCamera();
   const watcher = new Watcher();
   const audio = new AudioContext({ sampleRate: 48_000 });
   await audio.resume();
@@ -300,6 +311,7 @@ export async function startRecording(
 
   // Entra e sai gente, liga e desliga tela: a gravação acompanha.
   const sync = () => {
+    void followCamera();
     const people = everyone(room);
     const admins = people.filter(isProfessor);
     const screen = admins.map((p) => videoTrack(p, Track.Source.ScreenShare)).find(Boolean);
@@ -329,15 +341,40 @@ export async function startRecording(
 
   const wrapped = new Map<string, { lines: string[]; width: number }>();
   const photos = new Map<string, HTMLImageElement>();
-  const photoOf = (c: RecordedCaption): HTMLImageElement | null => {
-    if (!c.photo) return null;
-    let img = photos.get(c.id);
+  const load = (cache: Map<string, HTMLImageElement>, key: string, url: string | undefined): HTMLImageElement | null => {
+    if (!url) return null;
+    let img = cache.get(key);
     if (!img) {
       img = new Image();
-      img.src = c.photo;
-      photos.set(c.id, img);
+      img.src = url;
+      cache.set(key, img);
     }
     return img.complete && img.naturalWidth > 0 ? img : null;
+  };
+  const photoOf = (c: RecordedCaption) => load(photos, c.id, c.photo);
+  const faces = new Map<string, HTMLImageElement>();
+  /** Câmera desligada: a foto escolhida ao entrar ou a inicial do nome, como na tela. */
+  const paintFace = (p: Participant, x: number, y: number, w: number, h: number, round: boolean) => {
+    const url = photoUrl(p.identity);
+    const photo = load(faces, `${p.identity} ${url}`, url);
+    ctx.save();
+    ctx.fillStyle = "#1c2430";
+    ctx.fillRect(x, y, w, h);
+    if (photo) {
+      const d = round ? h : h * 0.64;
+      const [left, top] = [x + (w - d) / 2, y + (h - d) / 2];
+      ctx.beginPath();
+      ctx.arc(left + d / 2, top + d / 2, d / 2, 0, Math.PI * 2);
+      ctx.clip();
+      draw(ctx, photo, left, top, d, d, "cover");
+    } else {
+      ctx.fillStyle = "#e8ecf1";
+      ctx.font = `700 ${Math.round(h * 0.4)}px ${FONT}`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText([...shownName(p.name ?? "", true)][0]?.toUpperCase() ?? "", x + w / 2, y + h / 2);
+    }
+    ctx.restore();
   };
   /** As mesmas legendas da tela, da mais nova (embaixo) para a mais antiga. */
   const paintCaptions = (list: RecordedCaption[], maxWidth: number) => {
@@ -371,7 +408,8 @@ export async function startRecording(
 
       const who = c.who === room.localParticipant.identity ? room.localParticipant : room.remoteParticipants.get(c.who);
       const track = who && c.admin ? videoTrack(who, Track.Source.Camera) : null;
-      const pic = !c.admin ? photoOf(c) : who === room.localParticipant ? (track && self.videoWidth > 0 ? self : null) : watcher.get(track);
+      const live = !c.admin ? null : who === room.localParticipant ? (track && self.videoWidth > 0 ? self : null) : watcher.get(track);
+      const pic = live ?? photoOf(c);
       ctx.save();
       ctx.beginPath();
       ctx.arc(x + pad + face / 2, y + pad + face / 2, face / 2, 0, Math.PI * 2);
@@ -412,12 +450,14 @@ export async function startRecording(
     const shared = admins.map((p) => videoTrack(p, Track.Source.ScreenShare)).find(Boolean) ?? null;
     const screen = watcher.get(shared);
     if (screen) draw(ctx, screen, 0, 0, canvas.width, canvas.height, "whole");
-    const cameras = admins.flatMap((p) => {
+    const show = (p: Participant, s: { x: number; y: number; width: number; height: number }, round: boolean) => {
       const track = videoTrack(p, Track.Source.Camera);
-      return (p === room.localParticipant ? (track && self.videoWidth > 0 ? self : null) : watcher.get(track)) ?? [];
-    });
-    recordLayout(Boolean(shared), cameras.length).forEach((s, i) => {
-      if (!shared) return draw(ctx, cameras[i]!, s.x, s.y, s.width, s.height);
+      const live = p === room.localParticipant ? (track && self.videoWidth > 0 ? self : null) : watcher.get(track);
+      if (live) draw(ctx, live, s.x, s.y, s.width, s.height, round ? "cover" : "auto");
+      else paintFace(p, s.x, s.y, s.width, s.height, round);
+    };
+    recordLayout(Boolean(shared), admins.length).forEach((s, i) => {
+      if (!shared) return show(admins[i]!, s, false);
       const radius = s.width / 2;
       const circle = (r: number) => {
         ctx.beginPath();
@@ -429,11 +469,11 @@ export async function startRecording(
       ctx.fill();
       circle(radius);
       ctx.clip();
-      draw(ctx, cameras[i]!, s.x, s.y, s.width, s.height, "cover");
+      show(admins[i]!, s, true);
       ctx.restore();
     });
     // À esquerda das câmeras, sem cobri-las.
-    const free = shared ? canvas.width - cameras.length * (RECORD_FACE + RECORD_GAP) - CAPTION.margin * 2 : canvas.width - CAPTION.margin * 2;
+    const free = shared ? canvas.width - admins.length * (RECORD_FACE + RECORD_GAP) - CAPTION.margin * 2 : canvas.width - CAPTION.margin * 2;
     paintCaptions(list, Math.max(480, Math.min(CAPTION.maxWidth, free)));
   };
 

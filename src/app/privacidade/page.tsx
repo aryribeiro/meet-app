@@ -120,7 +120,7 @@ export default function PrivacyPage() {
             </li>
             <li>
               <strong className="text-[color:var(--color-ink)]">Gravação e foto do grupo:</strong> só o
-              admin faz, e todos veem um aviso na tela. A gravação leva a imagem do admin, a tela que
+              admin faz, e todos veem um aviso na tela. A gravação leva a imagem do admin (ou a foto dele, com a câmera desligada), a tela que
               ele apresenta e a voz de quem falar. Dos convidados, entra só o que for escrito ao
               @admin, com o nome e uma foto pequena: a tirada na hora do envio ou, se a câmera não
               tiver imagem, a que a pessoa escolheu ao entrar. O arquivo é criado e salvo no computador

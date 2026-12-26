@@ -109,6 +109,9 @@ Este é um web app de uso pessoal: o código é aberto para quem quiser implanta
 - **Arquivos nas mensagens**: 📎 ou Ctrl+V, até 20 MB, para todos que estão na reunião. Vão cifrados;
   o servidor só repassa, no ritmo que não atrapalha a imagem. Os mais antigos são soltos depois de 200 MB.
 - **Mãos levantadas**: o total aparece no canto do palco, abaixo da definição da imagem.
+- **Ligar, desligar e trocar a câmera no grupo**: cada um controla a sua, ao lado do microfone. Desligada, a luz apaga e no lugar
+  fica a foto de perfil ou a inicial do nome, também na gravação; depois de uma queda, continua desligada. A engrenagem troca câmera,
+  microfone e saída de som (esta, só onde o navegador deixa escolher) sem sair da reunião.
 - **Foto de perfil no grupo**: escolhida antes de entrar, aparece quando a câmera da pessoa some ou a imagem
   congela por 3 segundos, e sai quando o vídeo volta. Vai cifrada aos participantes, também a quem chega depois;
   fica só no navegador de quem escolheu, por 30 dias, até trocar ou remover.
