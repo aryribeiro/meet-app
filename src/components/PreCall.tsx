@@ -30,6 +30,7 @@ export function PreCall({
   relayAvailable,
   errorMessage,
   turma = false,
+  refusals,
   onJoin,
 }: {
   requiresPassword: boolean;
@@ -37,6 +38,8 @@ export function PreCall({
   errorMessage: string | null;
   /** Modo turma: todos com a câmera aberta e sem conexão direta; a foto fica no navegador. */
   turma?: boolean;
+  /** Entradas recusadas até agora: o mesmo motivo duas vezes também devolve o botão. */
+  refusals: number;
   onJoin: (result: PreCallResult) => void;
 }) {
   const [name, setName] = useState("");
@@ -108,7 +111,7 @@ export function PreCall({
     // Entrada recusada: o fluxo continua conosco — a limpeza volta a ser nossa.
     handedOffRef.current = null;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reabilita o botão quando o servidor recusa
-  }, [errorMessage]);
+  }, [refusals]);
 
   const showPhoto = useCallback((blob: Blob | null) => {
     setPhoto(blob);

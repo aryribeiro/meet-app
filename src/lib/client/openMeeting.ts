@@ -1,5 +1,6 @@
 // A última reunião criada no painel, guardada só neste navegador: depois de uma queda de
 // energia, é daqui que o admin volta. A chave dela não existe em nenhum servidor.
+import { fetchRetry } from "@/lib/client/retry";
 import { ROOM_MAX_LIFE_MS } from "@/lib/shared/constants";
 
 const KEY = "meet-reuniao";
@@ -21,7 +22,7 @@ export function keepMeeting(room: CreatedRoom): void {
   }
 }
 
-function forgetMeeting(): void {
+export function forgetMeeting(): void {
   try {
     localStorage.removeItem(KEY);
   } catch {
@@ -40,7 +41,7 @@ export async function openMeeting(): Promise<CreatedRoom | null> {
       forgetMeeting();
       return null;
     }
-    const res = await fetch(`/api/rooms/${encodeURIComponent(roomId)}`, { cache: "no-store" });
+    const res = await fetchRetry(`/api/rooms/${encodeURIComponent(roomId)}`, { cache: "no-store" });
     if (res.status === 404) forgetMeeting();
     return res.ok ? saved.room : null;
   } catch {

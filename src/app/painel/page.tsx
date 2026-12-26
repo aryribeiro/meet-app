@@ -6,7 +6,8 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Footer } from "@/components/Footer";
-import { keepMeeting, openMeeting, type CreatedRoom } from "@/lib/client/openMeeting";
+import { fetchRetry } from "@/lib/client/retry";
+import { forgetMeeting, keepMeeting, openMeeting, type CreatedRoom } from "@/lib/client/openMeeting";
 
 const SESSION_KEY = "meet-operator-session";
 
@@ -73,6 +74,8 @@ export default function PanelPage() {
       } catch {
         // sem storage — sessão vive só no estado
       }
+    } catch {
+      setMessage("Sem resposta do servidor. Verifique sua internet e tente de novo.");
     } finally {
       setBusy(false);
     }
@@ -96,6 +99,8 @@ export default function PanelPage() {
       setMustChange(false);
       setNewPassword("");
       setMessage("Senha atualizada com sucesso.");
+    } catch {
+      setMessage("Sem resposta do servidor. Verifique sua internet e tente de novo.");
     } finally {
       setBusy(false);
     }
@@ -108,7 +113,7 @@ export default function PanelPage() {
     setCreated(null);
     setFound(false);
     try {
-      const res = await fetch("/api/rooms", {
+      const res = await fetchRetry("/api/rooms", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ token: session, turma, ...(roomPassword ? { roomPassword } : {}) }),
@@ -142,6 +147,8 @@ export default function PanelPage() {
       keepMeeting(room);
       setCreated(room);
       setRoomPassword("");
+    } catch {
+      setMessage("Sem resposta do servidor. Verifique sua internet e tente de novo.");
     } finally {
       setBusy(false);
     }
@@ -364,6 +371,7 @@ export default function PanelPage() {
               onClick={() => {
                 setSession(null);
                 setCreated(null);
+                forgetMeeting();
                 try {
                   sessionStorage.removeItem(SESSION_KEY);
                 } catch {

@@ -443,7 +443,7 @@ export function useWebRTCCall(args: UseWebRTCCallArgs): UseWebRTCCallResult {
       if (retryTimer) clearTimeout(retryTimer);
       retryTimer = setTimeout(() => {
         if (everConnectedRef.current && !endedRef.current && pc.connectionState !== "connected") void restart();
-      }, retryMs);
+      }, retryMs * (1 + Math.random() / 4)); // sorteio: muita gente pode ter caído junto
       retryMs = Math.min(retryMs * 2, RESTART_RETRY_MAX_MS);
       signaling.wake();
       try {

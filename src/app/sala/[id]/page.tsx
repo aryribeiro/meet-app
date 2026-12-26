@@ -11,7 +11,7 @@ import { PreCall, type PreCallResult } from "@/components/PreCall";
 import { CallScreen } from "@/components/CallScreen";
 import { useWebRTCCall } from "@/lib/client/useWebRTCCall";
 import { fetchIceServers } from "@/lib/client/signaling";
-import { waitRetry } from "@/lib/client/retry";
+import { fetchRetry, waitRetry } from "@/lib/client/retry";
 import { turmaKeyFrom, type TurmaRole } from "@/lib/shared/turma";
 
 // Só quem entra numa turma baixa a parte do servidor de mídia.
@@ -42,7 +42,7 @@ interface JoinedSession {
 type PageState =
   | { phase: "loading"; retrying?: boolean }
   | { phase: "gone" }
-  | { phase: "precall"; info: RoomInfo; relayAvailable: boolean; error: string | null }
+  | { phase: "precall"; info: RoomInfo; relayAvailable: boolean; error: string | null; refusals: number }
   | { phase: "call"; session: JoinedSession }
   | { phase: "turma"; session: TurmaSession; profile: PreCallResult; key: string; visit: number }
   | { phase: "turma-end"; title: string; body: string };
@@ -208,7 +208,7 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
           if (roomRes.ok) {
             const info = (await roomRes.json()) as RoomInfo;
             const ice = (await iceRes.json().catch(() => null)) as { relayAvailable?: boolean } | null;
-            return setState({ phase: "precall", info, relayAvailable: Boolean(ice?.relayAvailable), error: null });
+            return setState({ phase: "precall", info, relayAvailable: Boolean(ice?.relayAvailable), error: null, refusals: 0 });
           }
         } catch {
           // sem internet
@@ -224,8 +224,8 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
   }, [id]);
 
   const askSeat = useCallback(
-    async (result: PreCallResult) => {
-      const res = await fetch(`/api/rooms/${id}/turma`, {
+    async (result: PreCallResult, tries?: number) => {
+      const res = await fetchRetry(`/api/rooms/${id}/turma`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -234,7 +234,7 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
             ? { token: hostToken }
             : { aparelho: turmaDevice(id), ...(result.password ? { password: result.password } : {}) }),
         }),
-      }).catch(() => null);
+      }, tries).catch(() => null);
       const data = (await res?.json().catch(() => null)) as (TurmaSession & { error?: string }) | null;
       return { status: res?.status ?? 0, session: res?.ok && data?.token ? data : null, error: data?.error };
     },
@@ -257,7 +257,7 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
       for (;;) {
         await waitRetry(back.current.attempt++);
         if (stay.current !== mine) return;
-        const { status, session, error } = await askSeat(profile);
+        const { status, session, error } = await askSeat(profile, 1);
         if (stay.current !== mine) return;
         if (session) {
           back.current.at = Date.now();
@@ -278,7 +278,7 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
   const handleJoin = useCallback(
     async (result: PreCallResult) => {
       const showError = (error: string) =>
-        setState((prev) => (prev.phase === "precall" ? { ...prev, error } : prev));
+        setState((prev) => (prev.phase === "precall" ? { ...prev, error, refusals: prev.refusals + 1 } : prev));
 
       if (turma) {
         const key = turmaKeyFrom(window.location.hash);
@@ -298,7 +298,11 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
 
       // Os servidores de retransmissão só são entregues a quem tem token da sala.
       const enter = async (role: "host" | "guest", token: string) => {
-        const res = await fetchIceServers(id, token).catch(() => null);
+        let res = await fetchIceServers(id, token).catch(() => null);
+        for (let i = 0; i < 2 && (!res || res.status >= 500); i++) {
+          await waitRetry(i);
+          res = await fetchIceServers(id, token).catch(() => null);
+        }
         if (res?.status === 401) {
           setState({ phase: "gone" });
           return;
@@ -318,32 +322,38 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
 
       // Reentrada do convidado (ex.: recarregou após falha de conexão): a vaga
       // já é dele — reusa o token salvo em vez de disputar a vaga de novo.
+      let saved: string | null = null;
       try {
-        const saved = sessionStorage.getItem(`meet-guest-${id}`);
-        if (saved) {
-          const probe = await fetch(
-            `/api/rooms/${id}/signal?after=0`,
-            { cache: "no-store", headers: { "x-room-token": saved } },
-          );
-          if (probe.ok) {
-            await enter("guest", saved);
-            return;
-          }
-          sessionStorage.removeItem(`meet-guest-${id}`);
-        }
+        saved = sessionStorage.getItem(`meet-guest-${id}`);
       } catch {
         // sem storage — segue o fluxo normal
       }
+      if (saved) {
+        const probe = await fetchRetry(
+          `/api/rooms/${id}/signal?after=0`,
+          { cache: "no-store", headers: { "x-room-token": saved } },
+        ).catch(() => null);
+        if (probe?.ok) {
+          await enter("guest", saved);
+          return;
+        }
+        // Só o servidor pode dizer que a vaga acabou: esquecê-la numa falha de rede deixaria o convidado de fora.
+        if (!probe || probe.status >= 500) {
+          showError("Não foi possível entrar. Verifique sua internet e tente de novo.");
+          return;
+        }
+        sessionStorage.removeItem(`meet-guest-${id}`);
+      }
 
-      const res = await fetch(`/api/rooms/${id}/join`, {
+      const res = await fetchRetry(`/api/rooms/${id}/join`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(result.password ? { password: result.password } : {}),
-      });
-      const data = (await res.json().catch(() => null)) as
+      }).catch(() => null);
+      const data = (await res?.json().catch(() => null)) as
         | { guestToken?: string; error?: string }
         | null;
-      if (!res.ok || !data?.guestToken) {
+      if (!res?.ok || !data?.guestToken) {
         showError(data?.error ?? "Não foi possível entrar. Tente de novo.");
         return;
       }
@@ -397,6 +407,7 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
           relayAvailable={state.relayAvailable && !turma}
           turma={turma}
           errorMessage={state.error}
+          refusals={state.refusals}
           onJoin={(r) => void handleJoin(r)}
         />
       </main>

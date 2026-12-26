@@ -1,6 +1,8 @@
 // Camada SIGNALING: caixa de correio no Turso via API routes + polling HTTP.
 // Nenhuma outra camada conhece HTTP; nenhuma feature futura deve tocar aqui.
 import { POLL_INTERVAL_MS, POLL_SLOW_AFTER_MS, POLL_SLOW_INTERVAL_MS } from "@/lib/shared/constants";
+import { backoff } from "@/lib/shared/backoff";
+import { fetchRetry } from "@/lib/client/retry";
 
 export type SignalPayload =
   | { kind: "description"; description: RTCSessionDescriptionInit }
@@ -30,9 +32,8 @@ export class SignalingChannel {
   private closed = false;
   private startedAt = Date.now();
   private peerSeen = false;
-  // Backoff exponencial em falha de rede/servidor: 1s → 2s → 4s → 8s (teto),
-  // com jitter para dessincronizar os dois peers; volta a 1s no primeiro sucesso.
-  private delay = POLL_INTERVAL_MS;
+  /** Falhas seguidas de rede ou servidor: a espera cresce até 8 s e volta ao normal no primeiro sucesso. */
+  private fails = 0;
   private readonly opts: SignalingOptions;
   /** Última descrição em envio: os candidatos dela esperam por ela. */
   private descriptionSent: Promise<void> = Promise.resolve();
@@ -66,7 +67,7 @@ export class SignalingChannel {
       } catch {
         // rede oscilou
       }
-      if (attempt < 3) await new Promise((r) => setTimeout(r, attempt * 500));
+      if (attempt < 3) await new Promise((r) => setTimeout(r, backoff(attempt - 1)));
     }
   }
 
@@ -80,7 +81,7 @@ export class SignalingChannel {
     if (this.closed || this.polling) return;
     this.polling = true;
     this.startedAt = Date.now();
-    this.delay = POLL_INTERVAL_MS; // ciclo novo começa sem backoff acumulado
+    this.fails = 0; // ciclo novo começa sem espera acumulada
     void this.loop();
   }
 
@@ -116,7 +117,7 @@ export class SignalingChannel {
         return;
       }
       if (res.ok) {
-        this.delay = POLL_INTERVAL_MS; // sucesso zera o backoff
+        this.fails = 0;
         const data: unknown = await res.json();
         const { messages, peerJoined } = data as {
           messages: Array<{ seq: number; payload: string }>;
@@ -137,16 +138,16 @@ export class SignalingChannel {
         }
       } else {
         // 5xx/429: recua para não martelar o servidor.
-        this.delay = Math.min(this.delay * 2, 8000);
+        this.fails++;
       }
     } catch {
       // Rede oscilou: recua e tenta de novo.
-      this.delay = Math.min(this.delay * 2, 8000);
+      this.fails++;
     }
     if (this.polling && !this.closed) {
       const jitter = Math.floor(Math.random() * 300);
       const pace = Date.now() - this.startedAt > POLL_SLOW_AFTER_MS ? POLL_SLOW_INTERVAL_MS : 0;
-      this.timer = setTimeout(() => void this.loop(), Math.max(this.delay, pace) + jitter);
+      this.timer = setTimeout(() => void this.loop(), Math.max(this.fails ? backoff(this.fails, POLL_INTERVAL_MS, 8000) : POLL_INTERVAL_MS, pace) + jitter);
     }
   }
 }
@@ -164,7 +165,7 @@ export function fetchIceServers(roomId: string, token: string): Promise<Response
 /** Encerra a sala no servidor (mata o link para sempre). */
 export async function endRoom(roomId: string, token: string): Promise<void> {
   try {
-    await fetch(`/api/rooms/${roomId}/end`, {
+    await fetchRetry(`/api/rooms/${roomId}/end`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ token }),

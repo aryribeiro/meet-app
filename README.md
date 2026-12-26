@@ -117,6 +117,9 @@ Este é um web app de uso pessoal: o código é aberto para quem quiser implanta
   apresentação e gravação precisam de um novo clique (o que já foi gravado fica salvo). Vale para o admin e para os convidados.
 - **Queda de energia**: ao abrir o painel no mesmo navegador, a última reunião criada aparece com o botão
   Entrar, se ainda estiver aberta (até 24 h). O link fica guardado só nesse navegador, porque a chave não existe no servidor.
+- **Servidor ocupado ou fora por instantes**: entrar, criar, travar, trancar, tirar alguém e encerrar tentam até
+  3 vezes, com espera que dobra e é sorteada (`src/lib/shared/backoff.ts`), para que muita gente caindo junta não volte
+  a bater no servidor no mesmo instante. A primeira ligação com o servidor de mídia tenta até 4 vezes. Recusa de verdade (senha errada, sala encerrada) volta na hora.
 - **Foto do grupo**: contagem de 3 segundos; cada aparelho fotografa a própria câmera em 720p e
   manda a foto cifrada ao admin, que recebe um JPG de até 5120 px de largura.
 - **Gravação no computador do admin**: 1080p a 30 quadros por segundo, em MP4, no
@@ -264,6 +267,7 @@ primeiro deploy: até lá, quem chegar antes consegue entrar no painel.
 | `node scripts/e2e-turma-chat.mjs` | **Mensagens por cima do palco**: 16 checks — posição medida em computador, celular e tela cheia |
 | `node scripts/e2e-turma-legendas.mjs` | **Mensagens como legendas**: 26 checks — quem vê, por quanto tempo, com que foto, onde ficam, e se saem no vídeo gravado (confere os quadros com o ffmpeg) |
 | `CANAL=chrome node scripts/e2e-turma-volta.mjs` | **Queda e volta**: 28 checks — admin e convidado 55 s sem internet, reunião encerrada durante a queda, navegador fechado de repente e link aberto sem internet |
+| `node scripts/e2e-insiste.mjs` | **Novas tentativas**: 13 checks — falhas simuladas na entrada, no servidor de mídia, nas travas, ao encerrar, na conversa a dois e no painel; quantas vezes tenta, quanto espera e quando para |
 | `node scripts/e2e-turma-foto.mjs` | **Foto de perfil no grupo**: 19 checks — câmera desligada e congelada, quem chega depois, volta do vídeo, 30 dias, troca, remoção, foto falsa |
 | `node scripts/e2e-turma-marca.mjs` | **Marcar @admin**: 14 checks — o que chega e o que não chega ao admin, botão, arquivo, celular |
 | `node scripts/e2e-turma-trava.mjs` | **Travar o chat**: 13 checks — mensagem e arquivo forçados por fora da página, quem chega depois, foto do grupo, liberar |

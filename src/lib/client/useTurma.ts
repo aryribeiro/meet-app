@@ -110,6 +110,8 @@ export interface TurmaOptions {
 }
 
 const CHAT_TOPIC = "chat";
+/** Quem ainda não entrou tenta mais estas vezes; depois lê o motivo. Quem já entrou insiste sem limite. */
+const ENTRY_RETRIES = 3;
 const CHAT_KEEP = 300;
 /** Com folga para o maior texto permitido e o selo; acima disso não é mensagem da página. */
 const CHAT_MAX_BYTES = 32 * 1024;
@@ -187,6 +189,7 @@ export function useTurma(opts: TurmaOptions) {
   onEndRef.current = opts.onEnd;
   /** Microfone como estava antes da queda: quem estava calado volta calado. */
   const talking = useRef(professor);
+  const entered = useRef(false);
   /** O que a queda interrompeu e só a pessoa pode recomeçar. */
   const lost = useRef({ screen: false, recording: false });
   /** Arquivos recebidos. Fora da lista de mensagens: o teto vale mesmo para arquivo cuja mensagem já saiu dela. */
@@ -211,9 +214,9 @@ export function useTurma(opts: TurmaOptions) {
       return;
     }
     let left = false;
-    const returning = visit > 0;
+    const returning = entered.current;
     const talk = talking.current;
-    if (returning) {
+    if (visit > 0) {
       // As travas podem ter mudado enquanto a internet estava fora.
       setMicsLocked(optsRef.current.micsLocked);
       setEntryLocked(optsRef.current.entryLocked);
@@ -362,6 +365,7 @@ export function useTurma(opts: TurmaOptions) {
       RoomEvent.LocalTrackUnpublished,
       RoomEvent.ActiveSpeakersChanged,
       RoomEvent.ParticipantAttributesChanged,
+      RoomEvent.ParticipantNameChanged,
       RoomEvent.ParticipantPermissionsChanged,
     ] as const) {
       room.on(e, refresh);
@@ -442,6 +446,7 @@ export function useTurma(opts: TurmaOptions) {
         await room.setE2EEEnabled(true);
         await room.connect(url, token);
         if (left) return;
+        entered.current = true;
         if (photo) keepPhoto(room.localParticipant.identity, photo);
         showMe();
         refresh();
@@ -472,7 +477,7 @@ export function useTurma(opts: TurmaOptions) {
       } catch {
         if (left) return;
         left = true;
-        if (returning) {
+        if (entered.current || visit < ENTRY_RETRIES) {
           void room.disconnect(false);
           return optsRef.current.onDrop();
         }
@@ -718,7 +723,7 @@ export function useTurma(opts: TurmaOptions) {
     (window as unknown as Record<string, unknown>)["__turmaQA"] = { room: () => roomRef.current, startScreen, stopScreen };
   }, [startScreen, stopScreen]);
 
-  return { people, state, micsLocked, entryLocked, chatLocked, photoAt, takePhoto, recordingSince, record, stopRecording, messages, notice, setNotice, toggleMic, toggleHand, speakerOn, toggleSpeaker, startScreen, stopScreen, sendMessage, sendFile };
+  return { people, state, entered: entered.current, micsLocked, entryLocked, chatLocked, photoAt, takePhoto, recordingSince, record, stopRecording, messages, notice, setNotice, toggleMic, toggleHand, speakerOn, toggleSpeaker, startScreen, stopScreen, sendMessage, sendFile };
 }
 
 const applySpeaker = (on: boolean) => {

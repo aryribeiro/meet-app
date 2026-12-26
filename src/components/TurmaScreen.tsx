@@ -10,6 +10,7 @@ import { MicIcon } from "@/components/MicIcon";
 import { useFullScreen } from "@/lib/client/fullScreen";
 import { useMirrorPreference } from "@/lib/client/mirror";
 import { captionText, useTurma, type TurmaMessage, type TurmaPerson } from "@/lib/client/useTurma";
+import { fetchRetry } from "@/lib/client/retry";
 import { canRecord } from "@/lib/client/turmaMedia";
 import { FileBody, useFileTray } from "@/components/ChatFiles";
 import { CHAT_MAX_CHARS, FILE_MAX_BYTES } from "@/lib/shared/constants";
@@ -578,7 +579,7 @@ export function TurmaScreen({
 
   async function control(acao: "travar" | "liberar" | "trancar" | "destrancar" | "travar-chat" | "liberar-chat" | "remover", alvo?: string) {
     setBusy(true);
-    const res = await fetch(`/api/rooms/${roomId}/turma/controle`, {
+    const res = await fetchRetry(`/api/rooms/${roomId}/turma/controle`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ token: hostToken, acao, ...(alvo ? { alvo } : {}) }),
@@ -593,12 +594,13 @@ export function TurmaScreen({
       if (!window.confirm("Encerrar a reunião para todos?")) return;
       // Fecha o arquivo antes de a reunião acabar.
       await turma.stopRecording().catch(() => undefined);
-      const res = await fetch(`/api/rooms/${roomId}/end`, {
+      const res = await fetchRetry(`/api/rooms/${roomId}/end`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ token: hostToken }),
       }).catch(() => null);
-      if (!res?.ok) {
+      // 401 = a reunião já acabou: a primeira tentativa pode ter encerrado e só a resposta se perdeu.
+      if (!res?.ok && res?.status !== 401) {
         setNotice("Não foi possível encerrar. Tente de novo.");
         return;
       }
@@ -737,7 +739,7 @@ export function TurmaScreen({
       />
     </div>
   );
-  const link = turma.state === "connecting" && visit === 0 ? "Entrando…" : "Sua conexão caiu. Voltando para a reunião…";
+  const link = !turma.entered ? "Entrando…" : "Sua conexão caiu. Voltando para a reunião…";
   const note = "rounded-lg bg-[color:var(--color-panel)] px-4 py-2 text-sm deitado:py-1 deitado:text-xs";
 
   return (
