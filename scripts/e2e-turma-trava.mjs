@@ -12,9 +12,10 @@ const key = randomBytes(32).toString("hex");
 const browser = await chromium.launch({
   args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream=fps=10", "--autoplay-policy=no-user-gesture-required"],
 });
-async function enter(name, hash) {
+async function enter(name, hash, prepare) {
   const page = await (await browser.newContext({ permissions: ["camera", "microphone"], viewport: { width: 1280, height: 800 } })).newPage();
   page.on("dialog", (d) => void d.accept());
+  await prepare?.(page);
   await page.goto(`${BASE}/sala/${roomId}${hash}`);
   await page.getByPlaceholder("Como os outros vão te ver").fill(name);
   await page.locator("button:enabled", { hasText: "Entrar na reunião" }).click({ timeout: 20000 });
@@ -48,12 +49,34 @@ try {
   await force(ana, "forcada-aberta");
   check("prova do instrumento: com o chat aberto, a mensagem e o arquivo forçados chegam", (await reads(admin, "forcada-aberta.txt")) && (await admin.locator("[data-turma-msg]").count()) === 2);
 
+  // Pede a entrada com o chat aberto, espera a trava e só então entra com ela.
+  let release;
+  const lockedNow = new Promise((r) => (release = r));
+  let got;
+  const issued = new Promise((r) => (got = r));
+  const oldPass = enter("Entrada antiga", `#s=${key}`, (page) =>
+    page.route("**/turma", async (route) => {
+      const res = await route.fetch();
+      got();
+      await lockedNow;
+      await route.fulfill({ response: res });
+    }),
+  );
+  await issued;
   await admin.getByRole("button", { name: "Travar chat" }).click();
   check("convidado lê que o chat está travado", await seen(ana.locator("[data-turma-chat-locked]")));
   check("e fica sem o campo", (await field(ana).count()) === 0 && (await ana.getByRole("button", { name: "Enviar arquivo a todos" }).count()) === 0);
   if (process.env.FOTO) await Promise.all([ana, admin].map((p, i) => p.screenshot({ path: `${process.env.FOTO}-trava-${i}.png` })));
   await say(admin, "Já abro para perguntas.");
   check("o admin continua escrevendo, e todos leem", await reads(ana, "Já abro para perguntas."));
+  release();
+  const slow = await oldPass;
+  check("quem pediu a entrada antes da trava também entra travado", await seen(slow.locator("[data-turma-chat-locked]")));
+  await force(ana, "forcada-na-entrada");
+  await slow.waitForTimeout(2000);
+  check("e não recebe mensagem de convidado", (await slow.locator("[data-turma-msg]", { hasText: "forcada-na-entrada" }).count()) === 0);
+  await slow.getByRole("button", { name: "Sair da reunião" }).click();
+  await admin.locator('[data-turma-count="2"]').waitFor({ timeout: 15000 });
   const late = await enter("Atrasada", `#s=${key}`);
   check("quem chega depois já entra travado", (await seen(late.locator("[data-turma-chat-locked]"))) && (await field(late).count()) === 0);
   await force(ana, "forcada-travada");

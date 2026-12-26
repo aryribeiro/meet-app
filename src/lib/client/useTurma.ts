@@ -237,6 +237,17 @@ export function useTurma(opts: TurmaOptions) {
         patchFile(id, { status: "done", bytes: blob.size, url: link });
       },
     });
+    const applyLocks = (raw: string | undefined) => {
+      try {
+        const meta = JSON.parse(raw ?? "") as { micsLocked?: boolean; entryLocked?: boolean; chatLocked?: boolean };
+        setMicsLocked(meta.micsLocked === true);
+        setEntryLocked(meta.entryLocked === true);
+        chatLockedRef.current = meta.chatLocked === true;
+        setChatLocked(chatLockedRef.current);
+      } catch {
+        // Vazio: ninguém travou nada desde que a sala abriu; vale o que veio com a entrada.
+      }
+    };
     for (const e of [
       RoomEvent.ParticipantConnected,
       RoomEvent.ParticipantDisconnected,
@@ -261,17 +272,9 @@ export function useTurma(opts: TurmaOptions) {
         audio(track, pub, from, false);
         refresh();
       })
-      .on(RoomEvent.RoomMetadataChanged, (raw) => {
-        try {
-          const meta = JSON.parse(raw) as { micsLocked?: boolean; entryLocked?: boolean; chatLocked?: boolean };
-          setMicsLocked(meta.micsLocked === true);
-          setEntryLocked(meta.entryLocked === true);
-          chatLockedRef.current = meta.chatLocked === true;
-          setChatLocked(chatLockedRef.current);
-        } catch {
-          // metadado vazio
-        }
-      })
+      .on(RoomEvent.RoomMetadataChanged, applyLocks)
+      // Ao entrar, a biblioteca recebe as travas e não avisa: podem ter mudado desde o pedido.
+      .on(RoomEvent.SignalConnected, () => applyLocks(room.metadata))
       .on(RoomEvent.DataReceived, (bytes, from, _kind, topic) => {
         if (!from) return;
         try {
