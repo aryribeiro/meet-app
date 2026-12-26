@@ -169,13 +169,6 @@ try {
   check("alunos são avisados da gravação", await seen(a1.getByText("Esta reunião está sendo gravada")));
   const noticed = Date.now();
   const left = notice.waitFor({ state: "detached", timeout: 20000 }).then(() => (Date.now() - noticed) / 1000, () => 99);
-  // Só janela e guia: a tela inteira levaria a barra do Windows para o vídeo.
-  await prof.evaluate(() => {
-    navigator.mediaDevices.getDisplayMedia = async (o) => ((window.__pedido = o), Promise.reject(new DOMException("x", "NotAllowedError")));
-  });
-  await prof.getByRole("button", { name: /^Apresentar/ }).click();
-  const asked = await prof.evaluate(() => window.__pedido);
-  check("ao apresentar, o navegador não oferece a tela inteira", asked?.monitorTypeSurfaces === "exclude" && asked.video.displaySurface === "window", JSON.stringify(asked));
   await prof.evaluate(() => {
     const c = Object.assign(document.createElement("canvas"), { width: 1920, height: 1080 });
     const x = c.getContext("2d");

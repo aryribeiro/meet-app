@@ -239,11 +239,8 @@ export async function applyTierProfile(
  * Tela inteira leva o som do computador todo, inclusive a voz de quem está na
  * conversa, que voltaria como eco: só é oferecido onde o navegador sabe tirar o som
  * desta aba (restrictOwnAudio). Aba e janela não têm esse problema.
- *
- * `windowOnly`: o navegador não oferece a tela inteira, só janela e guia. É o que
- * mantém a barra do Windows, com data e hora, fora da gravação.
  */
-export function captureScreen({ windowOnly = false } = {}): Promise<MediaStream> {
+export function captureScreen(): Promise<MediaStream> {
   const supported = navigator.mediaDevices.getSupportedConstraints() as Record<string, boolean>;
   const ownAudio = supported["restrictOwnAudio"] === true;
   return navigator.mediaDevices.getDisplayMedia({
@@ -251,7 +248,6 @@ export function captureScreen({ windowOnly = false } = {}): Promise<MediaStream>
       frameRate: { ideal: SCREEN_FRAME_RATE, max: SCREEN_FRAME_RATE },
       width: { max: SCREEN_MAX_WIDTH },
       height: { max: SCREEN_MAX_HEIGHT },
-      ...(windowOnly ? { displaySurface: "window" } : {}),
     },
     // Tratamento de voz estraga música e vídeo.
     audio: {
@@ -262,7 +258,6 @@ export function captureScreen({ windowOnly = false } = {}): Promise<MediaStream>
     },
     systemAudio: ownAudio ? "include" : "exclude",
     windowAudio: "window",
-    monitorTypeSurfaces: windowOnly ? "exclude" : "include",
   } as DisplayMediaStreamOptions);
 }
 
