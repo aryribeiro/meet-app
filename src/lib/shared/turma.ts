@@ -9,6 +9,25 @@ export const TURMA_THUMB = { width: 320, height: 180, bitrate: 120_000, fps: 15 
 export const TURMA_STUDENT = { width: 640, height: 360, bitrate: 400_000, fps: 20 } as const;
 export const TURMA_TEACHER = { width: 1280, height: 720, bitrate: 1_200_000, fps: 30 } as const;
 /**
+ * Num monitor de 1440p, capturar em 1080p encolhia a tela e o palco a ampliava de novo: as letras
+ * saíam borradas para quem apresenta. Aos convidados vai até 1080p: em 1440p, medido em 26/12/2026
+ * com a gravação ligada, eles caíam de 29 para 22 quadros por segundo. Reduz-se na saída: uma
+ * cópia reduzida da captura (`clone`) disputa com a gravação e derruba os convidados a menos de 13.
+ */
+export const TURMA_SCREEN_SEND = { width: 1920, height: 1080 } as const;
+const TURMA_SCREEN_LARGE = { width: 2560, height: 1440 } as const;
+
+/**
+ * Teto da captura pelo monitor de quem apresenta. Num de 1080p, pedir mais faria o Chrome ampliar
+ * a guia (medido: 1920 vira 2404) só para a página encolher de volta. O zoom da página muda
+ * `ratio`, e a janela por dentro e por fora mostra quanto: reduzir o zoom não pode parecer monitor menor.
+ */
+export function screenCapture(m: { screen: number; ratio: number; inner: number; outer: number }): { width: number; height: number } {
+  const pixels = m.screen * m.ratio * Math.max(1, m.outer > 0 ? m.inner / m.outer : 1);
+  return pixels > TURMA_SCREEN_SEND.width * 1.05 ? TURMA_SCREEN_LARGE : TURMA_SCREEN_SEND;
+}
+
+/**
  * Tela apresentada: cada bit se multiplica por quem assiste. O total que sai do servidor é o da
  * sala cheia (9 × 1,5 Mbps), repartido entre quem está presente: pouca gente recebe melhor.
  */

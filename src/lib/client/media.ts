@@ -240,14 +240,14 @@ export async function applyTierProfile(
  * conversa, que voltaria como eco: só é oferecido onde o navegador sabe tirar o som
  * desta aba (restrictOwnAudio). Aba e janela não têm esse problema.
  */
-export function captureScreen(): Promise<MediaStream> {
+export function captureScreen(max = { width: SCREEN_MAX_WIDTH, height: SCREEN_MAX_HEIGHT }): Promise<MediaStream> {
   const supported = navigator.mediaDevices.getSupportedConstraints() as Record<string, boolean>;
   const ownAudio = supported["restrictOwnAudio"] === true;
   return navigator.mediaDevices.getDisplayMedia({
     video: {
       frameRate: { ideal: SCREEN_FRAME_RATE, max: SCREEN_FRAME_RATE },
-      width: { max: SCREEN_MAX_WIDTH },
-      height: { max: SCREEN_MAX_HEIGHT },
+      width: { max: max.width },
+      height: { max: max.height },
     },
     // Tratamento de voz estraga música e vídeo.
     audio: {

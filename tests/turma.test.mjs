@@ -1,6 +1,6 @@
 // Regras puras do modo turma: nome mostrado e tamanho declarado no JPEG.
 import { check, summary } from "./_helpers.mjs";
-import { callsAdmin, captionsAt, jpegSize, recordLayout, screenSend, shelf, shownName, turmaSeal, withoutCall, wrapLines } from "../src/lib/shared/turma.ts";
+import { callsAdmin, captionsAt, jpegSize, recordLayout, screenCapture, screenSend, shelf, shownName, turmaSeal, withoutCall, wrapLines } from "../src/lib/shared/turma.ts";
 
 const name = (raw, admin, want) => check(`${admin ? "admin" : "convidado"} "${raw}" aparece como "${want}"`, shownName(raw, admin) === want, shownName(raw, admin));
 name("Ary", true, "Ary");
@@ -31,6 +31,10 @@ const at = (screen, n) => recordLayout(screen, n).map((b) => [b.x, b.y, b.width,
 check("gravação: câmera do admin ocupa tudo", at(false, 1) === "0,0,1920,1080", at(false, 1));
 check("gravação: apresentando, câmera em círculo no canto inferior direito", at(true, 1) === "1680,840,216,216", at(true, 1));
 check("gravação: dois admins apresentando, um círculo ao lado do outro", at(true, 2) === "1680,840,216,216 1440,840,216,216", at(true, 2));
+const cap = (screen, ratio, inner = 1000, outer = 1000) => screenCapture({ screen, ratio, inner, outer }).height;
+check("captura: monitor de 1080p (100% ou 125%) e notebook ficam em 1080p", cap(1920, 1) === 1080 && cap(1536, 1.25) === 1080 && cap(1366, 1) === 1080);
+check("captura: monitor de 1440p e 4K vão a 1440p", cap(2048, 1.25) === 1440 && cap(2560, 1) === 1440 && cap(1920, 2) === 1440);
+check("captura: zoom reduzido na página não vira monitor menor", cap(2048, 0.625, 2048, 1024) === 1440 && cap(1920, 0.5, 2000, 1000) === 1080);
 const sent = (n) => Object.values(screenSend(n)).join("@");
 check("tela: pouca gente recebe 4 Mbps a 30 quadros; sala cheia, como antes", sent(1) === "4000000@30" && sent(3) === "4000000@30" && sent(9) === "1500000@15", [1, 3, 9].map(sent).join(" "));
 check("tela: o servidor nunca manda mais que com a sala cheia", [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].every((n) => n * screenSend(n).bitrate <= 13_500_005));

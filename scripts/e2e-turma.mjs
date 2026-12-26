@@ -292,7 +292,25 @@ try {
     await a2.waitForTimeout(1500);
     await a2.screenshot({ path: `${process.env.FOTO}-celular.png`, fullPage: true });
   }
+  // Tela esquecida deixaria o navegador avisando que ela continua compartilhada.
+  const hold = () => prof.evaluate(() => {
+    window.__telas = [window.__turmaQA.room().localParticipant.getTrackPublication("screen_share").track.mediaStreamTrack];
+    return window.__telas.every((t) => t.readyState === "live");
+  });
+  const released = () => until(() => prof.evaluate(() => window.__telas.every((t) => t.readyState === "ended")), 5000);
+  await hold();
+  await prof.getByRole("button", { name: "Parar de apresentar" }).click();
+  check("parar de apresentar solta a tela", await released());
+  check("e ela some para os convidados", await a1.locator("[data-turma-screen]").waitFor({ state: "detached", timeout: 8000 }).then(() => true, () => false));
+  await prof.evaluate(() => {
+    const c = Object.assign(document.createElement("canvas"), { width: 1280, height: 720 });
+    setInterval(() => c.getContext("2d").fillRect(Math.random() * 1280, 0, 9, 720), 100);
+    return window.__turmaQA.startScreen(c.captureStream(10));
+  });
+  await prof.locator("[data-turma-screen] > video").waitFor({ timeout: 8000 });
+  await hold();
   await prof.getByRole("button", { name: "Encerrar a reunião" }).click();
+  check("encerrar também solta a tela", await released(), await prof.evaluate(() => window.__telas.map((t) => t.readyState).join(" / ")));
   const ended = await Promise.all(students.map((s) => s.getByText("Reunião encerrada").waitFor({ timeout: 10000 }).then(() => true, () => false)));
   check("encerrar tira todo mundo", ended.every(Boolean), JSON.stringify(await Promise.all(students.map((s) => s.locator("body").innerText({ timeout: 3000 }).then((t) => t.slice(0, 160))))));
   check("o link deixa de funcionar", (await api(`/api/rooms/${roomId}`)).status === 404);

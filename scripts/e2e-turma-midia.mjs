@@ -5,6 +5,7 @@
 //   CANAL=chrome JANELA=1   Chrome com placa de vídeo: sem isso a gravação sai lenta e reprova.
 //   Professor em outra aba: scripts/turma-grava-escondida.mjs
 //   SAIDA=pasta             guarda a foto, o vídeo e as capturas
+//   TELA=1080               apresenta uma tela de 1080 linhas (sem isso, 1440), para comparar os quadros
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -17,10 +18,11 @@ loadEnv();
 const BASE = process.env.BASE_URL ?? "http://localhost:3000";
 const OUT = process.env.SAIDA ?? mkdtempSync(join(tmpdir(), "turma-"));
 const WINDOW = Boolean(process.env.JANELA);
+const LINES = Number(process.env.TELA ?? 1440);
 const browser = await chromium.launch({
   channel: process.env.CANAL || undefined,
   headless: !WINDOW,
-  args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream=fps=30", "--autoplay-policy=no-user-gesture-required"],
+  args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream=fps=30", "--autoplay-policy=no-user-gesture-required", "--auto-select-tab-capture-source-by-title=APRESENTACAO"],
 });
 await api("/api/rooms/acorda");
 const { roomId, hostToken } = await createRoomViaDb(null, { turma: true });
@@ -32,8 +34,8 @@ async function join_(page, name, hash) {
   await page.getByPlaceholder("Como os outros vão te ver").fill(name);
   await page.locator("button:enabled", { hasText: "Entrar na reunião" }).click({ timeout: 20000 });
 }
-async function enter(name, hash) {
-  const page = await (await browser.newContext({ permissions: ["camera", "microphone"], viewport: { width: 1280, height: 800 }, acceptDownloads: true })).newPage();
+async function enter(name, hash, monitor) {
+  const page = await (await browser.newContext({ ...(monitor ? { screen: monitor } : {}), permissions: ["camera", "microphone"], viewport: { width: 1280, height: 800 }, acceptDownloads: true })).newPage();
   page.on("dialog", (d) => void d.accept());
   await join_(page, name, hash);
   await page.locator('main[data-turma-state="connected"]').waitFor({ timeout: 30000 });
@@ -56,22 +58,28 @@ function inspect(file, label, minSeconds) {
   const sound = info.streams?.find((s) => s.codec_type === "audio");
   const decoded = ffmpeg(["-hide_banner", "-i", file, "-vf", "freezedetect=n=0.0001:d=1.5,mpdecimate=hi=64:lo=32:frac=0.0001", "-af", "volumedetect", "-f", "null", "-"]);
   const seconds = Number(/time=(\d+):(\d+):([\d.]+)(?![\s\S]*time=)/.exec(decoded)?.slice(1).reduce((s, v) => s * 60 + Number(v), 0) ?? 0);
-  const fps = Number(video?.nb_read_packets ?? 0) / (seconds || 1);
+  // O codificador engasga uma vez ao ligar (até uns 0,7 s). Essa pausa é medida à parte do ritmo.
+  const times = ff("ffprobe", ["-v", "error", "-select_streams", "v", "-show_entries", "packet=pts_time", "-of", "csv=p=0", file]).split("\n").map(parseFloat).filter(Number.isFinite).sort((a, b) => a - b);
+  const start = times.filter((t) => t - times[0] <= 2);
+  const rest = times.filter((t) => t - times[0] > 2);
+  const gap = (list) => Math.max(0, ...list.slice(1).map((t, i) => t - list[i]));
+  const fps = (rest.length - 1) / (rest.at(-1) - rest[0]) || 0;
+  const [pause, hole] = [gap(start), gap(rest)];
   // Quadros diferentes entre si: repetir o mesmo quadro 30 vezes não é gravar a 30.
   const moving = Number([...decoded.matchAll(/frame=\s*(\d+)/g)].at(-1)?.[1] ?? 0) / (seconds || 1);
   const loud = Number(/max_volume: (-?[\d.]+) dB/.exec(decoded)?.[1] ?? -99);
   const frozen = [...decoded.matchAll(/freeze_duration: ([\d.]+)/g)].map((m) => Number(m[1]));
-  console.log(`  ${label}: ${video?.codec_name}+${sound?.codec_name} ${video?.width}x${video?.height}, ${seconds.toFixed(1)} s, ${fps.toFixed(1)} fps (${moving.toFixed(1)} diferentes), som máx. ${loud} dB, congelou ${JSON.stringify(frozen)}, ${Math.round(readFileSync(file).length / 1024)} KB, duração no arquivo ${info.format?.duration ?? "ausente"}`);
+  console.log(`  ${label}: ${video?.codec_name}+${sound?.codec_name} ${video?.width}x${video?.height}, ${seconds.toFixed(1)} s, ${fps.toFixed(1)} fps, pausa ao ligar ${pause.toFixed(2)} s, maior furo depois ${hole.toFixed(2)} s (${moving.toFixed(1)} diferentes), som máx. ${loud} dB, congelou ${JSON.stringify(frozen)}, ${Math.round(readFileSync(file).length / 1024)} KB, duração no arquivo ${info.format?.duration ?? "ausente"}`);
   // Sem o índice, o player não mostra a duração nem deixa avançar, e o Windows chuta os fps.
   const quick = JSON.parse(ff("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type,nb_frames,bit_rate:format=duration", "-of", "json", file]).replace(/^ERRO.*/s, "{}"));
   if (video?.codec_name === "h264")
     check(`${label}: traz o índice (duração, quadros e taxa do áudio)`, Math.abs(Number(quick.format?.duration) - seconds) < 1 && quick.streams.every((s) => Number(s.nb_frames) > 0 && Number(s.bit_rate) > 0), JSON.stringify(quick));
   check(`${label}: abre em 1080p com som`, video?.height === 1080 && loud > -50);
-  check(`${label}: tem a duração certa e não congela`, seconds >= minSeconds && fps >= 27 && moving >= 20 && frozen.length === 0, `${seconds}s ${fps}fps ${moving} diferentes ${frozen}`);
+  check(`${label}: tem a duração certa e não congela`, seconds >= minSeconds && fps >= 27 && pause < 1 && hole < 0.3 && moving >= 20 && frozen.length === 0, `${seconds}s ${fps}fps pausa ${pause} furo ${hole} ${moving} diferentes ${frozen}`);
 }
 
 try {
-  const prof = await enter("Professora", `#k=${hostToken}&s=${key}`);
+  const prof = await enter("Professora", `#k=${hostToken}&s=${key}`, { width: (LINES * 16) / 9, height: LINES });
   const students = await Promise.all([1, 2, 3].map((i) => enter(`Aluno ${i}`, `#s=${key}`)));
   const [a1, a2, a3] = students;
   await prof.locator('[data-turma-count="4"]').waitFor({ timeout: 15000 });
@@ -180,21 +188,14 @@ try {
   check("alunos são avisados da gravação", await seen(a1.getByText("Esta reunião está sendo gravada")));
   const noticed = Date.now();
   const left = notice.waitFor({ state: "detached", timeout: 20000 }).then(() => (Date.now() - noticed) / 1000, () => 99);
-  await prof.evaluate(() => {
-    const c = Object.assign(document.createElement("canvas"), { width: 1920, height: 1080 });
-    const x = c.getContext("2d");
-    let n = 0;
-    const w = new Worker(URL.createObjectURL(new Blob(["setInterval(()=>postMessage(0),33)"])));
-    w.onmessage = () => {
-      x.fillStyle = "#fff";
-      x.fillRect(0, 0, 1920, 1080);
-      x.fillStyle = "#111";
-      x.font = "40px sans-serif";
-      for (let l = 0; l < 24; l++) x.fillText(`Linha ${l}: a gravação precisa manter esta letra legível. Quadro ${n}`, 60, 60 + l * 42);
-      n++;
-    };
-    return window.__turmaQA.startScreen(c.captureStream(30));
-  });
+  // Guia de verdade: uma tela pintada pela própria página do admin disputa com a gravação e a trava.
+  const slide = await prof.context().newPage();
+  await slide.setViewportSize({ width: (LINES * 16) / 9, height: LINES });
+  await slide.route("**/apresentacao", (r) => r.fulfill({ contentType: "text/html", body: `<!doctype html><meta charset=utf-8><title>APRESENTACAO</title><body style="margin:40px;font:40px sans-serif;background:#fff;color:#111"><div id=n></div><script>let n=0;(function f(){document.getElementById("n").innerHTML=Array.from({length:24},(_,l)=>"Linha "+l+": a gravação precisa manter esta letra legível. Quadro "+n).join("<br>");n++;requestAnimationFrame(f)})()</script>` }));
+  await slide.goto(`${BASE}/apresentacao`);
+  await prof.bringToFront();
+  await prof.getByRole("button", { name: "Apresentar minha tela" }).click();
+  await prof.locator("[data-turma-screen] > video").waitFor({ timeout: 15000 });
   check("clique duplo começa uma gravação só", (await prof.evaluate(() => window.__escolhas)) === 1);
   const sending = await prof.evaluate(() => window.__turmaQA.room().localParticipant.getTrackPublication("camera").track.mediaStreamTrack.getSettings().height);
   check("gravar em 1080p não muda a câmera que vai aos convidados", sending === 720, String(sending));
@@ -208,7 +209,9 @@ try {
     return { fps: ((n() - from) * 1000) / (performance.now() - at), w: v.videoWidth, h: v.videoHeight };
   });
   console.log(`  tela no convidado: ${got.w}x${got.h}, ${got.fps.toFixed(1)} fps`);
-  check("o convidado recebe a tela em 1080p, com movimento fluido", got.h === 1080 && got.fps > 18, JSON.stringify(got));
+  const mine = await prof.locator("[data-turma-screen] > video").evaluate((v) => v.videoHeight);
+  check(`quem apresenta vê a tela em ${LINES}p, sem encolher`, mine === LINES, String(mine));
+  check("o convidado recebe a tela em 1080p, com movimento fluido", got.h === 1080 && got.fps > 24, JSON.stringify(got));
   const gone = await left;
   check("o aviso sai sozinho em poucos segundos", gone > 5 && gone < 13, `${gone.toFixed(1)} s`);
   check("e fica só o sinal discreto no topo", (await a1.locator("[data-turma-recording]").count()) === 1);
@@ -216,9 +219,10 @@ try {
   await prof.evaluate(() => {
     const now = Date.now;
     Date.now = () => now() + 6 * 60_000;
-    setTimeout(() => (Date.now = now), 2500);
+    // A gravação entrega um pedaço a cada 2 s, às vezes 4: a janela precisa pegar um deles.
+    setTimeout(() => (Date.now = now), 4500);
   });
-  await a1.waitForTimeout(5000);
+  await a1.waitForTimeout(7000);
   const partial = join(OUT, "parcial.bin");
   await saved(partial);
   check("no meio da aula já há vídeo salvo no disco", readFileSync(partial).length > 100_000, `${readFileSync(partial).length} bytes`);

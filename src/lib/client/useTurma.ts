@@ -37,11 +37,13 @@ import { receiveTurmaFiles, sendTurmaFile } from "@/lib/client/turmaFiles";
 import { checkFile, newChatId, parseChatPayload, sanitizeChatText, type FileTransfer } from "@/lib/shared/chat";
 import {
   TURMA_FILES_KEEP_BYTES,
+  TURMA_SCREEN_SEND,
   TURMA_STUDENT,
   TURMA_TEACHER,
   TURMA_THUMB,
   callsAdmin,
   captionsAt,
+  screenCapture,
   screenSend,
   shelf,
   shownName,
@@ -129,6 +131,12 @@ const trimmed = (list: TurmaMessage[]) => list.slice(-CHAT_KEEP);
 export function useTurma(opts: TurmaOptions) {
   const { url, token, professor, encryptionKey, stream } = opts;
   const roomRef = useRef<Room | null>(null);
+  /** Imagem e som da tela que apresento. Um esquecido, e o navegador segue avisando que ela está compartilhada. */
+  const myScreenRef = useRef<MediaStreamTrack[]>([]);
+  const releaseScreen = useCallback(() => {
+    for (const t of myScreenRef.current) t.stop();
+    myScreenRef.current = [];
+  }, []);
   const [people, setPeople] = useState<TurmaPerson[]>([]);
   const [state, setState] = useState<"connecting" | "connected" | "reconnecting">("connecting");
   const [micsLocked, setMicsLocked] = useState(opts.micsLocked);
@@ -338,6 +346,7 @@ export function useTurma(opts: TurmaOptions) {
       .on(RoomEvent.Disconnected, (reason) => {
         if (left) return;
         stopAll();
+        releaseScreen();
         if (reason === DisconnectReason.ROOM_DELETED) {
           onEndRef.current("Reunião encerrada", "O link desta reunião deixou de funcionar. Até a próxima!");
         } else if (reason === DisconnectReason.PARTICIPANT_REMOVED) {
@@ -392,12 +401,13 @@ export function useTurma(opts: TurmaOptions) {
       void recordingRef.current?.stop();
       recordingRef.current = null;
       if (timer) clearTimeout(timer);
+      releaseScreen();
       void room.disconnect();
       worker.terminate();
       for (const el of document.querySelectorAll("[data-turma-audio]")) el.remove();
       received.clear();
     };
-  }, [url, token, professor, encryptionKey, stream, patchFile]);
+  }, [url, token, professor, encryptionKey, stream, patchFile, releaseScreen]);
 
   const toggleMic = useCallback(async () => {
     const room = roomRef.current;
@@ -429,18 +439,21 @@ export function useTurma(opts: TurmaOptions) {
       const track = me?.getTrackPublication(source)?.track;
       if (!me || !track) continue;
       await me.unpublishTrack(track.mediaStreamTrack);
-      track.mediaStreamTrack.stop();
     }
-  }, []);
+    releaseScreen();
+  }, [releaseScreen]);
 
   const startScreen = useCallback(
     async (given?: MediaStream) => {
       const room = roomRef.current;
       if (!room) return;
       const me = room.localParticipant;
-      const captured = given ?? (await captureScreen().catch(() => null));
+      const max = screenCapture({ screen: screen.width, ratio: devicePixelRatio, inner: innerWidth, outer: outerWidth });
+      const captured = given ?? (await captureScreen(max).catch(() => null));
       const video = captured?.getVideoTracks()[0];
       if (!captured || !video) return;
+      releaseScreen();
+      myScreenRef.current = captured.getTracks();
       video.contentHint = "detail";
       video.addEventListener("ended", () => void stopScreen());
       const send = screenSend(room.remoteParticipants.size);
@@ -449,7 +462,8 @@ export function useTurma(opts: TurmaOptions) {
         videoCodec: "vp9",
         backupCodec: false,
         simulcast: false,
-        scalabilityMode: "L1T3",
+        // Com 3 camadas e captura em 1440p, o convidado recebia menos quadros na rolagem contínua.
+        scalabilityMode: "L1T2",
         degradationPreference: "maintain-resolution",
         screenShareEncoding: { maxBitrate: send.bitrate, maxFramerate: send.fps },
       });
@@ -458,7 +472,7 @@ export function useTurma(opts: TurmaOptions) {
       const sound = captured.getAudioTracks()[0];
       if (sound) await me.publishTrack(sound, { source: Track.Source.ScreenShareAudio, dtx: false });
     },
-    [stopScreen],
+    [stopScreen, releaseScreen],
   );
 
   const sendMessage = useCallback((raw: string): boolean => {
@@ -612,21 +626,31 @@ const applySpeaker = (on: boolean) => {
   for (const el of document.querySelectorAll<HTMLMediaElement>("[data-turma-audio]")) el.muted = !on;
 };
 
+/** `scaleResolutionDownTo` reduz só o que sai para os convidados; o TypeScript ainda não o conhece. */
+type ScreenLayer = RTCRtpEncodingParameters & { scaleResolutionDownTo?: { maxWidth: number; maxHeight: number } };
+
 /** Entrou ou saiu gente: a tela apresentada se ajusta à parte de cada um, sem recomeçar. */
 async function tuneScreen(room: Room): Promise<void> {
+  const track = room.localParticipant.getTrackPublication(Track.Source.ScreenShare)?.track as LocalTrack | undefined;
+  const sender = track?.sender;
   // Duas vezes: a biblioteca também mexe nestes números, e uma mudança anula a outra.
   for (let i = 0; i < 2; i++) {
-    const sender = (room.localParticipant.getTrackPublication(Track.Source.ScreenShare)?.track as LocalTrack | undefined)?.sender;
     const params = sender?.getParameters();
-    const layer = params?.encodings[0];
+    const layer = params?.encodings[0] as ScreenLayer | undefined;
     if (!sender || !params || !layer) return;
     const { bitrate, fps } = screenSend(room.remoteParticipants.size);
-    if (layer.maxBitrate === bitrate && layer.maxFramerate === fps) return;
+    if (layer.maxBitrate === bitrate && layer.maxFramerate === fps && layer.scaleResolutionDownTo) return;
     layer.maxBitrate = bitrate;
     layer.maxFramerate = fps;
+    layer.scaleResolutionDownTo = { maxWidth: TURMA_SCREEN_SEND.width, maxHeight: TURMA_SCREEN_SEND.height };
     await sender.setParameters(params).catch(() => undefined);
     await new Promise((r) => setTimeout(r, 1000));
   }
+  // Navegador que não sabe reduzir só na saída: a captura inteira volta a 1080p.
+  if ((sender?.getParameters().encodings[0] as ScreenLayer | undefined)?.scaleResolutionDownTo) return;
+  await track?.mediaStreamTrack
+    .applyConstraints({ width: { max: TURMA_SCREEN_SEND.width }, height: { max: TURMA_SCREEN_SEND.height } })
+    .catch(() => undefined);
 }
 
 async function publishMic(room: Room, stream: MediaStream): Promise<void> {
