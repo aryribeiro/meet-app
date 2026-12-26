@@ -1,6 +1,6 @@
 // Regras puras do modo turma: nome mostrado e tamanho declarado no JPEG.
 import { check, summary } from "./_helpers.mjs";
-import { jpegSize, recordLayout, shelf, shownName, turmaSeal } from "../src/lib/shared/turma.ts";
+import { captionsAt, jpegSize, recordLayout, shelf, shownName, turmaSeal, wrapLines } from "../src/lib/shared/turma.ts";
 
 const name = (raw, admin, want) => check(`${admin ? "admin" : "convidado"} "${raw}" aparece como "${want}"`, shownName(raw, admin) === want, shownName(raw, admin));
 name("Ary", true, "Ary");
@@ -43,6 +43,29 @@ kept.put("b", 30, "outro");
 check("arquivos: trocar solta o anterior e a conta não infla", dropped.join() === "a,b" && (kept.put("d", 30, "d"), dropped.join() === "a,b"));
 kept.clear();
 check("arquivos: ao sair, tudo é solto", dropped.length === 5);
+
+const msg = (at, text = "oi") => ({ at, text });
+const on = (list, now) => captionsAt(list, now).map((c) => c.item.at).join();
+check("legenda: curta fica 5 s e some", on([msg(1000)], 1000) === "1000" && on([msg(1000)], 6000) === "1000" && on([msg(1000)], 6200) === "");
+check("legenda: longa fica mais, até 15 s", on([msg(0, "a".repeat(100))], 10900) === "0" && on([msg(0, "a".repeat(2000))], 14900) === "0" && on([msg(0, "a".repeat(2000))], 15000) === "");
+const rush = [0, 100, 200, 300, 400].map((t) => msg(t, "a".repeat(100)));
+check("legenda: no máximo 3, e a quarta espera 3 s da primeira", on(rush, 500) === "0,100,200" && on(rush, 3000) === "100,200,300" && on(rush, 3100) === "200,300,400", [500, 3000, 3100].map((t) => on(rush, t)).join(" | "));
+check("legenda: nenhuma se perde numa enxurrada", (() => {
+  const many = Array.from({ length: 40 }, (_, i) => msg(i));
+  const seen = new Set();
+  for (let t = 0; t < 60000; t += 100) {
+    const now = captionsAt(many, t);
+    if (now.length > 3) return false;
+    for (const c of now) seen.add(c.item.at);
+  }
+  return seen.size === 40;
+})());
+const fits = (s) => s.length <= 10;
+const wrap = (text, max = 3) => wrapLines(text, fits, max).join("|");
+check("legenda: quebra entre palavras", wrap("bom dia a todos") === "bom dia a|todos", wrap("bom dia a todos"));
+check("legenda: palavra sem espaço é partida", wrap("abcdefghijklmno") === "abcdefghij|klmno", wrap("abcdefghijklmno"));
+check("legenda: passou de 3 linhas, corta com reticências", wrap("um dois tres quatro cinco seis sete oito") === "um dois|tres|quatro…", wrap("um dois tres quatro cinco seis sete oito"));
+check("legenda: emoji não é partido e texto vazio não trava", wrapLines("😀😀😀", (s) => s.length <= 3, 3).join("|") === "😀|😀|😀" && wrap("") === "");
 
 const seals = await Promise.all(["a".repeat(64), "a".repeat(64), "b".repeat(64)].map(turmaSeal));
 check("selo: igual para a mesma chave, outro para outra, e não revela a chave", seals[0] === seals[1] && seals[0] !== seals[2] && !seals[0].includes("aaaa"));

@@ -9,10 +9,11 @@ import type { TurmaSession } from "@/app/sala/[id]/page";
 import { MicIcon } from "@/components/MicIcon";
 import { useFullScreen } from "@/lib/client/fullScreen";
 import { useMirrorPreference } from "@/lib/client/mirror";
-import { useTurma, type TurmaMessage, type TurmaPerson } from "@/lib/client/useTurma";
+import { captionText, useTurma, type TurmaMessage, type TurmaPerson } from "@/lib/client/useTurma";
 import { canRecord } from "@/lib/client/turmaMedia";
 import { FileBody, useFileTray } from "@/components/ChatFiles";
 import { CHAT_MAX_CHARS, FILE_MAX_BYTES } from "@/lib/shared/constants";
+import { captionsAt } from "@/lib/shared/turma";
 import { frameLines, isPortrait } from "@/lib/shared/video";
 
 /** Largura do palco: o que couber na altura. Celular deitado: a altura inteira. */
@@ -247,6 +248,7 @@ function Chat({
   place,
   className,
   messages,
+  focus,
   onSend,
   onSendFile,
   onNotice,
@@ -255,6 +257,8 @@ function Chat({
   /** Onde o painel fica; a aparência é daqui. */
   className: string;
   messages: TurmaMessage[];
+  /** Abre com o cursor no campo. */
+  focus: boolean;
   onSend: (text: string) => boolean;
   onSendFile: (file: File) => void;
   onNotice: (text: string) => void;
@@ -271,6 +275,9 @@ function Chat({
   useEffect(() => {
     void box.current?.scrollIntoView({ block: "nearest" });
   }, []);
+  useEffect(() => {
+    if (focus) field.current?.focus();
+  }, [focus]);
   useEffect(() => {
     if (list.current && atEnd.current) list.current.scrollTop = list.current.scrollHeight;
   }, [messages]);
@@ -354,6 +361,61 @@ function Chat({
   );
 }
 
+/**
+ * Com as mensagens escondidas, elas passam no rodapé como legenda de filme, com a câmera e o
+ * nome de quem escreveu, e somem sozinhas. Clicar abre as mensagens, pronto para responder.
+ */
+function Captions({
+  messages,
+  people,
+  className,
+  onOpen,
+}: {
+  messages: TurmaMessage[];
+  people: TurmaPerson[];
+  className: string;
+  onOpen: () => void;
+}) {
+  // Parado enquanto não há nada para mostrar.
+  const last = messages.at(-1);
+  const [quiet, setQuiet] = useState(true);
+  const now = useNow(!quiet, 250);
+  const list = quiet ? [] : captionsAt(messages, now);
+  useEffect(() => setQuiet(false), [last?.id]);
+  useEffect(() => {
+    if (!quiet && list.length === 0 && (!last || now > last.at + 1000)) setQuiet(true);
+  }, [quiet, list.length, last, now]);
+  return (
+    <div role="log" aria-label="Mensagens recentes" className={`flex flex-col items-start justify-end gap-1.5 max-sm:[&>*:nth-last-child(n+3)]:hidden ${className}`}>
+      {list.map(({ item: m, end }) => {
+        const camera = people.find((p) => p.id === m.who)?.camera;
+        return (
+          <button
+            key={m.id}
+            type="button"
+            data-turma-caption
+            title="Abrir as mensagens"
+            onClick={onOpen}
+            className="pointer-events-auto flex max-w-full items-start gap-2 rounded-xl bg-black/70 px-3 py-2 text-left text-white ring-1 ring-white/15 backdrop-blur-sm transition-opacity duration-300 motion-reduce:transition-none deitado:py-1 [&_[data-admin-tag]]:text-sky-300"
+            style={{ opacity: end - now < 400 ? 0 : 1 }}
+          >
+            <span className="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[color:var(--color-panel-2)] font-bold deitado:h-8 deitado:w-8">
+              {camera ? <Video track={camera} /> : [...m.from][0]?.toUpperCase()}
+            </span>
+            <span className="min-w-0">
+              <span className="block truncate text-xs font-semibold">
+                {m.professor && <AdminTag />}
+                {m.from}
+              </span>
+              <span className="line-clamp-3 break-words text-sm max-sm:line-clamp-2">{captionText(m)}</span>
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 export function TurmaScreen({
   roomId,
   hostToken,
@@ -375,6 +437,14 @@ export function TurmaScreen({
   const [mirror] = useMirrorPreference();
   const [showClass, setShowClass] = useState(true);
   const [showChat, setShowChat] = useState(false);
+  /** O que chegou com as mensagens abertas já foi visto: não volta como legenda. */
+  const [closedAt, setClosedAt] = useState(0);
+  const [replying, setReplying] = useState(false);
+  const toggleChat = (reply = false) => {
+    if (showChat) setClosedAt(Date.now());
+    setReplying(reply);
+    setShowChat(!showChat);
+  };
   const [read, setRead] = useState(0);
   const [busy, setBusy] = useState(false);
   const [lines, setLines] = useState(0);
@@ -507,7 +577,7 @@ export function TurmaScreen({
     />
   );
   const chatButton = (
-    <RoundButton title={showChat ? "Esconder mensagens" : "Mostrar mensagens"} onClick={() => setShowChat(!showChat)}>
+    <RoundButton title={showChat ? "Esconder mensagens" : "Mostrar mensagens"} onClick={() => toggleChat()}>
       <span className="relative">
         💬
         {!showChat && unread > 0 && (
@@ -519,7 +589,13 @@ export function TurmaScreen({
   // Quem apresenta lê ao lado da tela; os outros, por cima do rodapé, sem cobrir a webcam.
   const side = showChat && Boolean(me?.screen);
   const webcams = presenter?.screen ? professors.filter((p) => p.camera).length : 0;
-  const chat = showChat && (
+  // O admin vê o que todos escrevem; o convidado, só o admin: conversa alheia distrai.
+  const captioned = useMemo(
+    () => turma.messages.filter((m) => !m.mine && m.at > closedAt && (professor || m.professor)),
+    [turma.messages, closedAt, professor],
+  );
+  const beside = webcams > 1 ? "w-[55%]" : webcams === 1 ? "w-[76%]" : "w-[97.5%]";
+  const chat = showChat ? (
     <div
       className={
         side
@@ -534,12 +610,23 @@ export function TurmaScreen({
             ? "absolute inset-0"
             : `pointer-events-auto absolute left-[1.25%] max-h-[60%] ${
                 presenter?.screen ? "bottom-[2.2%]" : "bottom-9"
-              } ${webcams > 1 ? "w-[55%]" : webcams === 1 ? "w-[76%]" : "w-[97.5%]"} ${full ? "portrait:w-[97.5%]" : "max-sm:static max-sm:h-full max-sm:max-h-none max-sm:w-full"}`
+              } ${beside} ${full ? "portrait:w-[97.5%]" : "max-sm:static max-sm:h-full max-sm:max-h-none max-sm:w-full"}`
         }
         messages={turma.messages}
+        focus={replying}
         onSend={turma.sendMessage}
         onSendFile={turma.sendFile}
         onNotice={turma.setNotice}
+      />
+    </div>
+  ) : (
+    <div className={`pointer-events-none absolute inset-0 z-10 m-auto ${full ? "h-[min(100dvh,calc(100vw*9/16))] w-[min(100vw,calc(100dvh*16/9))]" : STAGE}`}>
+      <Captions
+        messages={captioned}
+        people={people}
+        onOpen={() => toggleChat(true)}
+        // Acima do nome do admin e, em tela cheia, dos botões enquanto aparecem.
+        className={`absolute left-[1.25%] ${full && controls ? "bottom-28" : presenter?.screen ? "bottom-12" : "bottom-9"} ${beside}`}
       />
     </div>
   );
@@ -599,7 +686,7 @@ export function TurmaScreen({
               Gravando no seu computador <RecordingClock since={recordingSince} />
             </>
           ) : (
-            "Esta reunião está sendo gravada pelo admin. Sua imagem não entra; sua voz, sim."
+            "Esta reunião está sendo gravada pelo admin. Sua voz entra. Se você escrever, entram também a mensagem, seu nome e sua câmera em miniatura."
           )}
         </p>
       )}

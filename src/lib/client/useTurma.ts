@@ -39,6 +39,7 @@ import {
   TURMA_STUDENT,
   TURMA_TEACHER,
   TURMA_THUMB,
+  captionsAt,
   shelf,
   shownName,
   turmaSeal,
@@ -63,6 +64,8 @@ export interface TurmaPerson {
 
 export interface TurmaMessage {
   id: string;
+  /** Identidade de quem escreveu. */
+  who: string;
   from: string;
   /** Pela identidade que o servidor deu, não pelo nome que a pessoa escolheu. */
   professor: boolean;
@@ -109,6 +112,9 @@ function person(p: Participant, room: Room): TurmaPerson {
   };
 }
 
+/** O que a legenda diz: o texto, ou o nome do arquivo. */
+export const captionText = (m: TurmaMessage) => (m.file ? `📎 ${m.text}` : m.text);
+
 const trimmed = (list: TurmaMessage[]) => list.slice(-CHAT_KEEP);
 
 export function useTurma(opts: TurmaOptions) {
@@ -127,6 +133,8 @@ export function useTurma(opts: TurmaOptions) {
   const deskRef = useRef<PhotoDesk | null>(null);
   const sealRef = useRef("");
   const [messages, setMessages] = useState<TurmaMessage[]>([]);
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
   const patchFile = useCallback((id: string, change: Partial<FileTransfer>) => {
     setMessages((prev) => prev.map((m) => (m.id === id && m.file ? { ...m, file: { ...m.file, ...change } } : m)));
   }, []);
@@ -205,6 +213,7 @@ export function useTurma(opts: TurmaOptions) {
         const admin = Boolean(who && isProfessor(who));
         const item: TurmaMessage = {
           id,
+          who: from,
           from: shownName(who?.name ?? "", admin),
           professor: admin,
           mine: false,
@@ -264,7 +273,7 @@ export function useTurma(opts: TurmaOptions) {
           if (topic !== CHAT_TOPIC) return;
           const msg = parseChatPayload(raw);
           if (!msg) return;
-          const item = { id: `${from.identity}:${msg.id}`, from: shownName(from.name ?? "", isProfessor(from)), professor: isProfessor(from), mine: false, text: msg.text, at: Date.now() };
+          const item = { id: `${from.identity}:${msg.id}`, who: from.identity, from: shownName(from.name ?? "", isProfessor(from)), professor: isProfessor(from), mine: false, text: msg.text, at: Date.now() };
           setMessages((prev) => trimmed([...prev, item]));
         } catch {
           // mensagem inválida: ignorada
@@ -402,7 +411,7 @@ export function useTurma(opts: TurmaOptions) {
     void room.localParticipant
       .publishData(new TextEncoder().encode(JSON.stringify({ ...msg, selo: sealRef.current })), { reliable: true, topic: CHAT_TOPIC })
       .catch(() => setNotice("A mensagem não foi enviada. Tente de novo."));
-    setMessages((prev) => trimmed([...prev, { ...msg, from: "Você", professor: false, mine: true }]));
+    setMessages((prev) => trimmed([...prev, { ...msg, who: room.localParticipant.identity, from: "Você", professor: false, mine: true }]));
     return true;
   }, []);
 
@@ -415,6 +424,7 @@ export function useTurma(opts: TurmaOptions) {
       const id = newChatId();
       const item: TurmaMessage = {
         id,
+        who: room.localParticipant.identity,
         from: "Você",
         professor: false,
         mine: true,
@@ -459,6 +469,7 @@ export function useTurma(opts: TurmaOptions) {
       return;
     }
     recordStarting.current = true;
+    const begun = Date.now();
     try {
       const rec = await startRecording(
         room,
@@ -470,6 +481,15 @@ export function useTurma(opts: TurmaOptions) {
           setRecordingSince(null);
           void room.localParticipant.setAttributes({ gravando: "" }).catch(() => undefined);
         },
+        // Todas entram, com o chat do admin aberto ou não: ele não aparece no vídeo.
+        () =>
+          captionsAt(messagesRef.current.filter((m) => m.at >= begun), Date.now()).map(({ item: m }) => ({
+            id: m.id,
+            who: m.who,
+            name: m.mine ? shownName(room.localParticipant.name ?? "", true) : m.from,
+            admin: m.professor || m.mine,
+            text: captionText(m),
+          })),
       );
       if (!rec) return;
       recordingRef.current = rec;

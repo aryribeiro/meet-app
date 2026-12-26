@@ -122,6 +122,60 @@ export function recordLayout(screen: boolean, cameras: number): Box[] {
   return Array.from({ length: Math.min(cameras, 2) }, (_, i) => ({ x: i * width, y: (RECORD_HEIGHT - height) / 2, width, height }));
 }
 
+const CAPTIONS_MAX = 3;
+/** Com fila, uma legenda dá lugar à próxima depois deste tempo. */
+const CAPTION_MIN_MS = 3000;
+const captionMs = (text: string) => Math.min(15_000, 5000 + 60 * text.length);
+
+/**
+ * Mensagens que estão passando como legenda em `now`, da mais antiga à mais nova. Depende só da
+ * lista e da hora: a tela e a gravação mostram o mesmo. Nenhuma é pulada; em enxurrada, esperam.
+ */
+export function captionsAt<T extends { at: number; text: string }>(list: readonly T[], now: number): Array<{ item: T; start: number; end: number }> {
+  const out: Array<{ item: T; start: number; end: number }> = [];
+  for (const item of list) {
+    let start = Math.max(item.at, out.at(-1)?.start ?? 0);
+    const oldest = out[out.length - CAPTIONS_MAX];
+    if (oldest && oldest.end > start) {
+      start = Math.max(start, oldest.start + CAPTION_MIN_MS);
+      oldest.end = Math.min(oldest.end, start);
+    }
+    out.push({ item, start, end: start + captionMs(item.text) });
+  }
+  return out.filter((c) => c.start <= now && now < c.end);
+}
+
+/** Quebra o texto em até `max` linhas; o que passar disso vira reticências. */
+export function wrapLines(text: string, fits: (line: string) => boolean, max: number): string[] {
+  const lines: string[] = [];
+  let rest = text.replace(/\s+/g, " ").trim();
+  while (rest) {
+    if (lines.length === max) {
+      const last = [...lines[max - 1]!];
+      while (last.length && !fits(`${last.join("")}…`)) last.pop();
+      lines[max - 1] = `${last.join("").trimEnd()}…`;
+      break;
+    }
+    if (fits(rest)) {
+      lines.push(rest);
+      break;
+    }
+    const chars = [...rest];
+    let [lo, hi] = [1, chars.length - 1];
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if (fits(chars.slice(0, mid).join(""))) lo = mid;
+      else hi = mid - 1;
+    }
+    let head = chars.slice(0, lo).join("");
+    const space = chars[lo] === " " ? head.length : head.lastIndexOf(" ");
+    if (space > 0) head = head.slice(0, space);
+    lines.push(head);
+    rest = rest.slice(head.length).trimStart();
+  }
+  return lines;
+}
+
 /** Chave da aula no link (#s=...): nunca é enviada a servidor nenhum. */
 export function turmaKeyFrom(hash: string): string | null {
   return hash.match(/[#&]s=([0-9a-f]{64})(?:&|$)/)?.[1] ?? null;

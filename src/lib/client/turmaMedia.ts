@@ -2,7 +2,7 @@
 // nada disto passa por servidor nosso.
 import { RemoteVideoTrack, Track, type LocalTrack, type Participant, type RemoteTrack, type Room } from "livekit-client";
 import { frameLines, isPortrait } from "@/lib/shared/video";
-import { RECORD_HEIGHT, RECORD_WIDTH, TURMA_PROFESSOR, jpegSize, recordLayout } from "@/lib/shared/turma";
+import { RECORD_HEIGHT, RECORD_WIDTH, TURMA_PROFESSOR, jpegSize, recordLayout, wrapLines } from "@/lib/shared/turma";
 
 export const isProfessor = (p: Participant) => p.identity.startsWith(TURMA_PROFESSOR);
 
@@ -190,11 +190,29 @@ export const canRecord = () => typeof MediaRecorder === "function" && typeof Aud
  */
 export const recordsSmoothly = () => FORMATS.some((f) => f.startsWith("video/mp4") && MediaRecorder.isTypeSupported(f));
 
+/** Mensagem do grupo passando no rodapé do vídeo. */
+export interface RecordedCaption {
+  id: string;
+  /** Identidade de quem escreveu: a câmera dele vai na bolinha. */
+  who: string;
+  name: string;
+  admin: boolean;
+  text: string;
+}
+
+const CAPTION = { text: 34, line: 44, name: 28, pad: 18, face: 76, gap: 12, margin: 24, maxWidth: 1300 } as const;
+const FONT = "system-ui, sans-serif";
+
 /**
  * Pergunta onde salvar e começa. `announce` avisa a turma antes do primeiro quadro: se o
  * aviso não sair, não grava. Devolve null se o professor desistiu de escolher o arquivo.
  */
-export async function startRecording(room: Room, announce: () => Promise<void>, onError: () => void): Promise<Recording | null> {
+export async function startRecording(
+  room: Room,
+  announce: () => Promise<void>,
+  onError: () => void,
+  captions: () => RecordedCaption[],
+): Promise<Recording | null> {
   const mime = FORMATS.find((f) => MediaRecorder.isTypeSupported(f));
   if (!mime) throw new Error("Este navegador não grava vídeo.");
   const type = mime.split(";")[0]!;
@@ -248,7 +266,12 @@ export async function startRecording(room: Room, announce: () => Promise<void>, 
     const admins = people.filter(isProfessor);
     const screen = admins.map((p) => videoTrack(p, Track.Source.ScreenShare)).find(Boolean);
     const cameras = admins.flatMap((p) => (p === room.localParticipant ? [] : (videoTrack(p, Track.Source.Camera) ?? [])));
+    const talking = new Set(captions().map((c) => c.who));
+    const faces = people.flatMap((p) =>
+      talking.has(p.identity) && !isProfessor(p) ? (videoTrack(p, Track.Source.Camera) ?? []) : [],
+    );
     watcher.keep([
+      ...faces.map((track) => ({ track, width: 320, height: 180 })),
       ...cameras.map((track) => ({ track, width: 1280, height: 720 })),
       ...(screen ? [{ track: screen, width: RECORD_WIDTH, height: RECORD_HEIGHT }] : []),
     ]);
@@ -271,7 +294,73 @@ export async function startRecording(room: Room, announce: () => Promise<void>, 
     }
   };
 
-  const paint = () => {
+  const wrapped = new Map<string, { lines: string[]; width: number }>();
+  /** As mesmas legendas da tela, da mais nova (embaixo) para a mais antiga. */
+  const paintCaptions = (list: RecordedCaption[], maxWidth: number) => {
+    for (const k of wrapped.keys()) if (!list.some((c) => k === `${c.id}@${maxWidth}`)) wrapped.delete(k);
+    const { pad, face, line } = CAPTION;
+    let bottom = canvas.height - CAPTION.margin;
+    ctx.save();
+    ctx.textBaseline = "middle";
+    for (const c of [...list].reverse()) {
+      const nameFont = `600 ${CAPTION.name}px ${FONT}`;
+      const textFont = `${CAPTION.text}px ${FONT}`;
+      const tag = c.admin ? "Admin: " : "";
+      const key = `${c.id}@${maxWidth}`;
+      let fit = wrapped.get(key);
+      if (!fit) {
+        const room4text = maxWidth - pad * 3 - face;
+        ctx.font = nameFont;
+        const title = ctx.measureText(tag + c.name).width;
+        ctx.font = textFont;
+        const lines = wrapLines(c.text, (s) => ctx.measureText(s).width <= room4text, 3);
+        fit = { lines, width: Math.min(room4text, Math.max(title, ...lines.map((l) => ctx.measureText(l).width))) };
+        wrapped.set(key, fit);
+      }
+      const height = pad * 2 + Math.max(face, line + fit.lines.length * line);
+      const [x, y] = [CAPTION.margin, bottom - height];
+      ctx.fillStyle = "rgba(0,0,0,0.7)";
+      ctx.beginPath();
+      ctx.roundRect(x, y, fit.width + pad * 3 + face, height, 18);
+      ctx.fill();
+
+      const who = c.who === room.localParticipant.identity ? room.localParticipant : room.remoteParticipants.get(c.who);
+      const track = who ? videoTrack(who, Track.Source.Camera) : null;
+      const pic = who === room.localParticipant ? (track && self.videoWidth > 0 ? self : null) : watcher.get(track);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(x + pad + face / 2, y + pad + face / 2, face / 2, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.fillStyle = "#1c2430";
+      ctx.fillRect(x + pad, y + pad, face, face);
+      if (pic) {
+        const scale = Math.max(face / pic.videoWidth, face / pic.videoHeight);
+        const [w, h] = [pic.videoWidth * scale, pic.videoHeight * scale];
+        ctx.drawImage(pic, x + pad + (face - w) / 2, y + pad + (face - h) / 2, w, h);
+      } else {
+        ctx.fillStyle = "#ffffff";
+        ctx.font = `600 36px ${FONT}`;
+        ctx.textAlign = "center";
+        ctx.fillText([...c.name][0]?.toUpperCase() ?? "", x + pad + face / 2, y + pad + face / 2);
+      }
+      ctx.restore();
+
+      const left = x + pad * 2 + face;
+      ctx.font = nameFont;
+      ctx.fillStyle = "#7dd3fc";
+      ctx.fillText(tag, left, y + pad + line / 2);
+      const after = ctx.measureText(tag).width;
+      ctx.fillStyle = "#ffffff";
+      // Nome comprido encolhe para caber, em vez de sair da caixa.
+      ctx.fillText(c.name, left + after, y + pad + line / 2, Math.max(1, fit.width - after));
+      ctx.font = textFont;
+      fit.lines.forEach((l, i) => ctx.fillText(l, left, y + pad + line * (i + 1.5)));
+      bottom = y - CAPTION.gap;
+    }
+    ctx.restore();
+  };
+
+  const paint = (list: RecordedCaption[]) => {
     // Quem apresenta primeiro, depois este admin: a ponta do canto é de quem apresenta.
     const presents = (p: Participant) => Number(Boolean(videoTrack(p, Track.Source.ScreenShare)));
     const admins = everyone(room).filter(isProfessor).sort((a, b) => presents(b) - presents(a));
@@ -293,16 +382,24 @@ export async function startRecording(room: Room, announce: () => Promise<void>, 
       }
       draw(ctx, cameras[i]!, s.x, s.y, s.width, s.height);
     });
+    // À esquerda das câmeras, sem cobri-las.
+    const free = shared ? canvas.width - cameras.length * 408 - CAPTION.margin * 2 : canvas.width - CAPTION.margin * 2;
+    paintCaptions(list, Math.max(480, Math.min(CAPTION.maxWidth, free)));
   };
 
   // Relógio num Worker: o da página quase para quando o professor vai para outra janela.
   const clockUrl = URL.createObjectURL(new Blob([`setInterval(() => postMessage(0), ${1000 / FPS})`], { type: "text/javascript" }));
   const clock = new Worker(clockUrl);
   let ticks = 0;
+  let talking = "";
   sync();
   clock.onmessage = () => {
-    if (ticks++ % FPS === 0) sync();
-    paint();
+    const list = captions();
+    // Alguém novo escreveu: a câmera dele é pedida já, sem esperar a volta do segundo.
+    const now = list.map((c) => c.who).join();
+    if (ticks++ % FPS === 0 || now !== talking) sync();
+    talking = now;
+    paint(list);
   };
 
   // Sem teto aqui: o relógio já dita 30 por segundo, e dois limites juntos perdem quadros.
