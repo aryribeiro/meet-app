@@ -27,7 +27,9 @@ import {
   isProfessor,
   photoDesk,
   selfPortrait,
+  receiveProfiles,
   sendPortrait,
+  sendProfile,
   stillFace,
   recordsSmoothly,
   startRecording,
@@ -60,6 +62,8 @@ export interface TurmaPerson {
   me: boolean;
   camera: Track | null;
   screen: Track | null;
+  /** Escolhida antes de entrar: aparece quando a câmera para. */
+  photo: string | null;
   micOn: boolean;
   /** O servidor permite que ele abra o microfone. */
   micAllowed: boolean;
@@ -97,6 +101,7 @@ export interface TurmaOptions {
   chatLocked: boolean;
   encryptionKey: string;
   stream: MediaStream;
+  photo: Blob | null;
   onEnd: (title: string, body: string) => void;
 }
 
@@ -107,7 +112,7 @@ const CHAT_MAX_BYTES = 32 * 1024;
 const preset = (p: { width: number; height: number; bitrate: number; fps: number }) =>
   new VideoPreset(p.width, p.height, p.bitrate, p.fps);
 
-function person(p: Participant, room: Room): TurmaPerson {
+function person(p: Participant, room: Room, photo: string | null): TurmaPerson {
   const mic = p.getTrackPublication(Track.Source.Microphone);
   const camera = p.getTrackPublication(Track.Source.Camera);
   const sources = p.permissions?.canPublishSources ?? [];
@@ -118,6 +123,7 @@ function person(p: Participant, room: Room): TurmaPerson {
     me: p === room.localParticipant,
     camera: camera && !camera.isMuted ? (camera.track ?? null) : null,
     screen: p.getTrackPublication(Track.Source.ScreenShare)?.track ?? null,
+    photo,
     micOn: Boolean(mic && !mic.isMuted),
     // Lista vazia = sem restrição. 2 = microfone no protocolo do servidor.
     micAllowed: sources.length === 0 || sources.includes(2),
@@ -133,7 +139,7 @@ export const captionText = (m: TurmaMessage) => (m.file ? `📎 ${m.text}` : wit
 const trimmed = (list: TurmaMessage[]) => list.slice(-CHAT_KEEP);
 
 export function useTurma(opts: TurmaOptions) {
-  const { url, token, professor, encryptionKey, stream } = opts;
+  const { url, token, professor, encryptionKey, stream, photo } = opts;
   const roomRef = useRef<Room | null>(null);
   /** Imagem e som da tela que apresento. Um esquecido, e o navegador segue avisando que ela está compartilhada. */
   const myScreenRef = useRef<MediaStreamTrack[]>([]);
@@ -168,6 +174,8 @@ export function useTurma(opts: TurmaOptions) {
   /** Um envio por vez: o próximo espera o anterior. */
   const sending = useRef<Promise<void>>(Promise.resolve());
   const posting = useRef<Promise<void>>(Promise.resolve());
+  /** Identidade → endereço da foto escolhida antes de entrar. */
+  const profiles = useRef(new Map<string, string>());
   const [notice, setNotice] = useState<string | null>(null);
   const onEndRef = useRef(opts.onEnd);
   onEndRef.current = opts.onEnd;
@@ -203,7 +211,7 @@ export function useTurma(opts: TurmaOptions) {
       timer ??= setTimeout(() => {
         timer = null;
         if (left) return;
-        setPeople([room.localParticipant, ...room.remoteParticipants.values()].map((p) => person(p, room)));
+        setPeople([room.localParticipant, ...room.remoteParticipants.values()].map((p) => person(p, room, profiles.current.get(p.identity) ?? null)));
         // A biblioteca religa o som ao prender a voz de novo, depois de uma queda.
         applySpeaker(speakerRef.current);
       }, 150);
@@ -237,6 +245,21 @@ export function useTurma(opts: TurmaOptions) {
         });
     };
     if (professor) deskRef.current = photoDesk(room, () => sealRef.current);
+    const photos = profiles.current;
+    const keepPhoto = (id: string, picture: Blob | null) => {
+      const old = photos.get(id);
+      if (old) URL.revokeObjectURL(old);
+      if (picture) photos.set(id, URL.createObjectURL(picture));
+      else photos.delete(id);
+      refresh();
+    };
+    // A foto de quem entra chega uns 100 ms antes do aviso de que ele entrou: não exigir que já esteja na lista.
+    receiveProfiles(room, () => sealRef.current, (id, picture) => {
+      if (!left) keepPhoto(id, picture);
+    });
+    const showMe = (to?: string) => {
+      if (photo && room.remoteParticipants.size > 0) void sendProfile(room, sealRef.current, photo, to).catch(() => undefined);
+    };
     // Fora da lista de mensagens: o teto vale mesmo para arquivo cuja mensagem já saiu dela.
     const received = shelf<string>(TURMA_FILES_KEEP_BYTES, (id, link) => {
       URL.revokeObjectURL(link);
@@ -319,6 +342,14 @@ export function useTurma(opts: TurmaOptions) {
     }
     for (const e of [RoomEvent.ParticipantConnected, RoomEvent.ParticipantDisconnected] as const) room.on(e, () => void tuneScreen(room));
     room
+      // Quem chega depois recebe a foto quando já consegue ler dados: antes disso ela se perderia.
+      .on(RoomEvent.ParticipantActive, (p) => p !== room.localParticipant && showMe(p.identity))
+      // Quem recarrega a página sai e volta: a foto nova pode chegar antes do aviso da saída.
+      .on(RoomEvent.ParticipantDisconnected, ({ identity }) => {
+        setTimeout(() => !left && !room.remoteParticipants.has(identity) && keepPhoto(identity, null), 5000);
+      })
+      // Para os outros, uma queda longa é saída e volta: a foto precisa ir de novo.
+      .on(RoomEvent.Reconnected, () => showMe())
       .on(RoomEvent.TrackSubscribed, (track, pub, from) => {
         audio(track, pub, from, true);
         refresh();
@@ -372,6 +403,8 @@ export function useTurma(opts: TurmaOptions) {
         await room.setE2EEEnabled(true);
         await room.connect(url, token);
         if (left) return;
+        if (photo) keepPhoto(room.localParticipant.identity, photo);
+        showMe();
         refresh();
         const camera = stream.getVideoTracks()[0];
         if (camera) {
@@ -412,8 +445,10 @@ export function useTurma(opts: TurmaOptions) {
       worker.terminate();
       for (const el of document.querySelectorAll("[data-turma-audio]")) el.remove();
       received.clear();
+      for (const link of photos.values()) URL.revokeObjectURL(link);
+      photos.clear();
     };
-  }, [url, token, professor, encryptionKey, stream, patchFile, releaseScreen]);
+  }, [url, token, professor, encryptionKey, stream, photo, patchFile, releaseScreen]);
 
   const toggleMic = useCallback(async () => {
     const room = roomRef.current;
@@ -593,7 +628,7 @@ export function useTurma(opts: TurmaOptions) {
             name: m.mine ? shownName(room.localParticipant.name ?? "", true) : m.from,
             admin: m.professor || m.mine,
             text: captionText(m),
-            photo: m.photo,
+            photo: m.photo ?? profiles.current.get(m.who),
           })),
       );
       if (!rec) return;

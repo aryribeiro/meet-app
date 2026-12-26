@@ -1,9 +1,9 @@
 // Gravação e foto da aula. Tudo é montado no computador do professor e salvo nele:
 // nada disto passa por servidor nosso.
-import { RemoteVideoTrack, Track, type LocalTrack, type Participant, type RemoteTrack, type Room } from "livekit-client";
+import { RemoteVideoTrack, Track, type ByteStreamReader, type LocalTrack, type Participant, type RemoteTrack, type Room } from "livekit-client";
 import { Mp4Index } from "@/lib/shared/mp4";
 import { frameLines, isPortrait } from "@/lib/shared/video";
-import { FACE_MAX_CHARS, FACE_SIDE, RECORD_FACE, RECORD_GAP, RECORD_HEIGHT, RECORD_WIDTH, TURMA_PROFESSOR, jpegSize, recordLayout, wrapLines } from "@/lib/shared/turma";
+import { FACE_MAX_CHARS, FACE_SIDE, RECORD_FACE, RECORD_GAP, RECORD_HEIGHT, RECORD_WIDTH, TURMA_PHOTO_SIDE, TURMA_PROFESSOR, jpegSize, recordLayout, wrapLines } from "@/lib/shared/turma";
 
 /** Só os outros convidados: o que não foi marcado com @admin nem chega ao navegador do admin. */
 export const guestsOf = (room: Room): string[] => [...room.remoteParticipants.values()].filter((p) => !isProfessor(p)).map((p) => p.identity);
@@ -552,6 +552,48 @@ export async function sendPortrait(room: Room, seal: string, photo: Blob, to: st
   });
 }
 
+/** Lê uma foto que vem de fora; null = grande demais, ou não é JPEG. */
+async function readPhoto(reader: ByteStreamReader, wanted: boolean, maxBytes: number, maxSide: number): Promise<Blob | null> {
+  if (!wanted || (reader.info.size ?? Infinity) > maxBytes) {
+    // Lida e jogada fora: parada, ela se acumularia na memória.
+    for await (const part of reader) void part;
+    return null;
+  }
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  for await (const part of reader) {
+    size += part.byteLength;
+    if (size > maxBytes) return null;
+    parts.push(part);
+  }
+  const file = new Blob(parts as BlobPart[], { type: "image/jpeg" });
+  const dims = jpegSize(new Uint8Array(await file.arrayBuffer()));
+  return dims && dims.width && dims.height && Math.max(dims.width, dims.height) <= maxSide ? file : null;
+}
+
+const PROFILE_TOPIC = "perfil";
+const PROFILE_MAX_BYTES = 400_000;
+
+/** A foto escolhida antes de entrar, para todos ou só para quem acabou de chegar. */
+export async function sendProfile(room: Room, seal: string, photo: Blob, to?: string): Promise<void> {
+  await room.localParticipant.sendFile(new File([photo], seal, { type: "image/jpeg" }), {
+    topic: PROFILE_TOPIC,
+    ...(to ? { destinationIdentities: [to] } : {}),
+  });
+}
+
+export function receiveProfiles(room: Room, seal: () => string, on: (identity: string, photo: Blob) => void): void {
+  const reading = new Set<string>();
+  room.registerByteStreamHandler(PROFILE_TOPIC, (reader, { identity }) => {
+    const wanted = reader.info.name === seal() && !reading.has(identity);
+    if (wanted) reading.add(identity);
+    void readPhoto(reader, wanted, PROFILE_MAX_BYTES, TURMA_PHOTO_SIDE)
+      .then((photo) => photo && on(identity, photo))
+      .catch(() => undefined)
+      .finally(() => wanted && reading.delete(identity));
+  });
+}
+
 export interface PhotoDesk {
   take(camera: MediaStreamTrack | undefined): Promise<{ people: number; sharp: number }>;
 }
@@ -562,22 +604,9 @@ export function photoDesk(room: Room, seal: () => string): PhotoDesk {
   room.registerByteStreamHandler(PHOTO_TOPIC, (reader, from) => {
     void (async () => {
       const box = inbox;
-      const sealed = reader.info.name === seal();
-      if (!sealed || !box || box.has(from.identity) || (reader.info.size ?? Infinity) > PHOTO_MAX_BYTES) {
-        // Lida e jogada fora: parada, ela se acumularia na memória.
-        for await (const part of reader) void part;
-        return;
-      }
-      const parts: Uint8Array[] = [];
-      let size = 0;
-      for await (const part of reader) {
-        size += part.byteLength;
-        if (size > PHOTO_MAX_BYTES) return;
-        parts.push(part);
-      }
-      const file = new Blob(parts as BlobPart[], { type: "image/jpeg" });
-      const dims = jpegSize(new Uint8Array(await file.arrayBuffer()));
-      if (!dims || !dims.width || !dims.height || Math.max(dims.width, dims.height) > PHOTO_MAX_SIDE) return;
+      const wanted = reader.info.name === seal() && box !== null && !box.has(from.identity);
+      const file = await readPhoto(reader, wanted, PHOTO_MAX_BYTES, PHOTO_MAX_SIDE);
+      if (!file || !box) return;
       const pic = await createImageBitmap(file);
       if (!box.has(from.identity)) box.set(from.identity, pic);
     })().catch(() => undefined);

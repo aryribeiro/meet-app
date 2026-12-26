@@ -20,12 +20,16 @@ import { isPortrait, shownLines } from "@/lib/shared/video";
 const STAGE =
   "w-full max-w-[calc((100vh-19rem)*16/9)] max-sm:max-w-none deitado:max-w-[calc((100dvh-0.5rem)*16/9)]";
 
+/** Uma oscilação curta não troca a imagem pela foto. */
+const FROZEN_MS = 3000;
+
 function Video({
   track,
   contain = false,
   cover = false,
   mirror = false,
   onLines,
+  onFrozen,
 }: {
   track: Track;
   contain?: boolean;
@@ -34,6 +38,8 @@ function Video({
   mirror?: boolean;
   /** Definição real da imagem, a cada mudança. */
   onLines?: (lines: number) => void;
+  /** A imagem parou (true) ou voltou (false). */
+  onFrozen?: (frozen: boolean) => void;
 }) {
   const ref = useRef<HTMLVideoElement | null>(null);
   // Celular em pé aparece inteiro; preencher o quadro cortaria e ampliaria o rosto.
@@ -44,6 +50,21 @@ function Video({
     track.attach(el);
     return () => void track.detach(el);
   }, [track]);
+  useEffect(() => {
+    if (!onFrozen) return;
+    let [count, since, frozen] = [0, performance.now(), false];
+    const timer = setInterval(() => {
+      const now = performance.now();
+      const n = ref.current?.getVideoPlaybackQuality().totalVideoFrames ?? 0;
+      // Aba escondida não desenha, e zero é imagem que ainda não começou: nenhum dos dois é parada.
+      if (n !== count || n === 0 || document.hidden) [count, since] = [n, now];
+      if (frozen !== now - since > FROZEN_MS) onFrozen((frozen = !frozen));
+    }, 500);
+    return () => {
+      clearInterval(timer);
+      onFrozen(false);
+    };
+  }, [track, onFrozen]);
   return (
     <video
       ref={ref}
@@ -86,6 +107,7 @@ function PersonTile({
   actions?: ReactNode;
   onLines?: (lines: number) => void;
 }) {
+  const [frozen, setFrozen] = useState(false);
   return (
     <div
       data-turma-tile={p.id}
@@ -95,10 +117,18 @@ function PersonTile({
       }`}
     >
       {p.camera ? (
-        <Video track={p.camera} contain={fill} cover={round} mirror={p.me && mirror} onLines={onLines} />
+        <Video track={p.camera} contain={fill} cover={round} mirror={p.me && mirror} onLines={onLines} onFrozen={setFrozen} />
       ) : (
-        <div className="flex h-full items-center justify-center text-2xl font-bold text-[color:var(--color-ink-dim)]">
-          {p.name.slice(0, 1).toUpperCase()}
+        !p.photo && (
+          <div className="flex h-full items-center justify-center text-2xl font-bold text-[color:var(--color-ink-dim)]">
+            {p.name.slice(0, 1).toUpperCase()}
+          </div>
+        )
+      )}
+      {/* Por cima, sem desmontar o vídeo: fora da página, ele não teria como voltar. */}
+      {p.photo && (!p.camera || frozen) && (
+        <div data-turma-face className={`absolute inset-0 flex items-center justify-center ${fill ? "bg-black" : "bg-[color:var(--color-panel-2)]"} ${big || round ? "" : "pb-5"}`}>
+          <img src={p.photo} alt="" className={round ? "size-full object-cover" : "aspect-square h-[64%] rounded-full object-cover"} />
         </div>
       )}
       {!round && <div
@@ -444,7 +474,9 @@ function Captions({
   return (
     <div role="log" aria-label="Mensagens recentes" className={`flex flex-col items-start justify-end gap-1.5 ${className}`}>
       {list.map(({ item: m, end }) => {
-        const camera = m.professor && people.find((p) => p.id === m.who)?.camera;
+        const who = people.find((p) => p.id === m.who);
+        const camera = m.professor && who?.camera;
+        const photo = m.photo ?? (camera ? null : who?.photo);
         return (
           <button
             key={m.id}
@@ -456,8 +488,8 @@ function Captions({
             style={{ opacity: end - now < 400 ? 0 : 1 }}
           >
             <span className="relative flex size-[max(36px,12cqh)] shrink-0 items-center justify-center overflow-hidden rounded-full bg-[color:var(--color-panel-2)] text-[max(16px,6cqh)] font-bold">
-              {m.photo ? (
-                <img src={m.photo} alt="" className="size-full object-cover" />
+              {photo ? (
+                <img src={photo} alt="" className="size-full object-cover" />
               ) : camera ? (
                 <Video track={camera} />
               ) : (
@@ -494,7 +526,7 @@ export function TurmaScreen({
   onEnd: (title: string, body: string) => void;
 }) {
   const professor = session.role === "professor";
-  const turma = useTurma({ ...session, professor, encryptionKey, stream: profile.stream, onEnd });
+  const turma = useTurma({ ...session, professor, encryptionKey, stream: profile.stream, photo: profile.photo, onEnd });
   const { people, micsLocked, entryLocked, chatLocked, notice, setNotice, recordingSince } = turma;
   const [mirror] = useMirrorPreference();
   const [showClass, setShowClass] = useState(true);

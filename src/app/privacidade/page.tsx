@@ -107,6 +107,11 @@ export default function PrivacyPage() {
               crie a reunião com senha.
             </li>
             <li>
+              <strong className="text-[color:var(--color-ink)]">Sua foto:</strong> se você escolher
+              uma, ela vai embaralhada do mesmo jeito para quem está na reunião e aparece quando a sua
+              câmera para. Fica guardada só no seu navegador por 30 dias, até você trocar ou remover.
+            </li>
+            <li>
               <strong className="text-[color:var(--color-ink)]">O servidor vê:</strong> o nome que você
               digitou, seu endereço de internet, a que horas entrou e saiu, e se abriu o microfone ou
               levantou a mão. Isso serve para a reunião funcionar e não fica guardado depois dela.

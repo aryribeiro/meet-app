@@ -109,6 +109,9 @@ Este é um web app de uso pessoal: o código é aberto para quem quiser implanta
 - **Arquivos nas mensagens**: 📎 ou Ctrl+V, até 20 MB, para todos que estão na reunião. Vão cifrados;
   o servidor só repassa, no ritmo que não atrapalha a imagem. Os mais antigos são soltos depois de 200 MB.
 - **Mãos levantadas**: o total aparece no canto do palco, abaixo da definição da imagem.
+- **Foto de perfil no grupo**: escolhida antes de entrar, aparece quando a câmera da pessoa some ou a imagem
+  congela por 3 segundos, e sai quando o vídeo volta. Vai cifrada aos participantes, também a quem chega depois;
+  fica só no navegador de quem escolheu, por 30 dias, até trocar ou remover.
 - **Foto do grupo**: contagem de 3 segundos; cada aparelho fotografa a própria câmera em 720p e
   manda a foto cifrada ao admin, que recebe um JPG de até 5120 px de largura.
 - **Gravação no computador do admin**: 1080p a 30 quadros por segundo, em MP4, no
@@ -255,6 +258,7 @@ primeiro deploy: até lá, quem chegar antes consegue entrar no painel.
 | `node scripts/e2e-turma-arquivos.mjs` | **Arquivos no grupo**: 19 checks — Ctrl+V de verdade, bytes iguais, recusas, imagem fluindo durante o envio |
 | `node scripts/e2e-turma-chat.mjs` | **Mensagens por cima do palco**: 16 checks — posição medida em computador, celular e tela cheia |
 | `node scripts/e2e-turma-legendas.mjs` | **Mensagens como legendas**: 26 checks — quem vê, por quanto tempo, com que foto, onde ficam, e se saem no vídeo gravado (confere os quadros com o ffmpeg) |
+| `node scripts/e2e-turma-foto.mjs` | **Foto de perfil no grupo**: 19 checks — câmera desligada e congelada, quem chega depois, volta do vídeo, 30 dias, troca, remoção, foto falsa |
 | `node scripts/e2e-turma-marca.mjs` | **Marcar @admin**: 14 checks — o que chega e o que não chega ao admin, botão, arquivo, celular |
 | `node scripts/e2e-turma-trava.mjs` | **Travar o chat**: 13 checks — mensagem e arquivo forçados por fora da página, quem chega depois, foto do grupo, liberar |
 | `node scripts/turma-lotacao.mjs` | **Turma cheia**: 3 checks — entram 10, a 11ª recebe aviso claro e ninguém cai |

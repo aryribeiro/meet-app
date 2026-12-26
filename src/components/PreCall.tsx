@@ -9,7 +9,9 @@ import {
   shrinkImage,
   type MediaDeviceOption,
 } from "@/lib/client/media";
+import { forgetPhoto, savePhoto, savedPhoto } from "@/lib/client/savedPhoto";
 import { AVATAR_MAX_SIDE } from "@/lib/shared/constants";
+import { TURMA_PHOTO_SIDE } from "@/lib/shared/turma";
 import { Avatar } from "./Avatar";
 import { DevicePicker } from "./DevicePicker";
 import { MirrorToggle, useMirrorPreference } from "@/lib/client/mirror";
@@ -33,7 +35,7 @@ export function PreCall({
   requiresPassword: boolean;
   relayAvailable: boolean;
   errorMessage: string | null;
-  /** Modo turma: todos com a câmera aberta, sem foto e sem conexão direta. */
+  /** Modo turma: todos com a câmera aberta e sem conexão direta; a foto fica no navegador. */
   turma?: boolean;
   onJoin: (result: PreCallResult) => void;
 }) {
@@ -108,19 +110,31 @@ export function PreCall({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reabilita o botão quando o servidor recusa
   }, [errorMessage]);
 
+  const showPhoto = useCallback((blob: Blob | null) => {
+    setPhoto(blob);
+    setPhotoUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return blob && URL.createObjectURL(blob);
+    });
+  }, []);
+  const picked = useRef(false);
   const pickPhoto = useCallback(async (file: File | undefined) => {
     if (!file) return;
     try {
-      const blob = await shrinkImage(file, AVATAR_MAX_SIDE);
-      setPhoto(blob);
-      setPhotoUrl((prev) => {
-        if (prev) URL.revokeObjectURL(prev);
-        return URL.createObjectURL(blob);
-      });
+      const blob = await shrinkImage(file, turma ? TURMA_PHOTO_SIDE : AVATAR_MAX_SIDE);
+      picked.current = true;
+      showPhoto(blob);
+      if (turma) savePhoto(blob);
     } catch {
-      // imagem inválida — mantém sem foto
+      // imagem inválida — mantém a que havia
     }
-  }, []);
+  }, [turma, showPhoto]);
+  useEffect(() => {
+    if (!turma) return;
+    void savedPhoto().then((blob) => {
+      if (blob && !picked.current) showPhoto(blob);
+    });
+  }, [turma, showPhoto]);
 
   const canJoin =
     name.trim().length > 0 &&
@@ -196,9 +210,9 @@ export function PreCall({
           />
         </label>
 
-        {!turma && <label className="block space-y-1">
+        <label className="block space-y-1">
           <span className="text-sm text-[color:var(--color-ink-dim)]">
-            Foto (aparece se seu vídeo cair) — opcional
+            Foto (aparece se seu vídeo {turma ? "parar" : "cair"}) — opcional
           </span>
           <div className="flex items-center gap-3">
             <Avatar name={name || "?"} photoUrl={photoUrl} size={48} />
@@ -210,9 +224,24 @@ export function PreCall({
             />
           </div>
           <span className="block text-xs text-[color:var(--color-ink-dim)]">
-            Sua foto vai direto para o outro participante — nunca para nossos servidores.
+            {turma
+              ? "Só quem está na reunião vê. Fica guardada neste navegador por 30 dias."
+              : "Sua foto vai direto para o outro participante — nunca para nossos servidores."}
           </span>
-        </label>}
+        </label>
+        {turma && photo && (
+          <button
+            type="button"
+            onClick={() => {
+              picked.current = true;
+              forgetPhoto();
+              showPhoto(null);
+            }}
+            className="text-sm text-[color:var(--color-ink-dim)] underline hover:text-[color:var(--color-ink)]"
+          >
+            Remover foto
+          </button>
+        )}
 
         {requiresPassword && (
           <label className="block space-y-1">

@@ -123,6 +123,9 @@ export function jpegSize(b: Uint8Array): { width: number; height: number } | nul
   return null;
 }
 
+/** Foto escolhida antes de entrar: ocupa o lugar do vídeo que parou, também no palco. */
+export const TURMA_PHOTO_SIDE = 512;
+
 /** Foto de quem escreve ao admin, dentro da mensagem: quadrada e leve, porque vai num pacote só. */
 export const FACE_SIDE = 192;
 export const FACE_MAX_CHARS = 12_000;
