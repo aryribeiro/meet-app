@@ -40,10 +40,21 @@ try {
   await admin.locator('[data-turma-count="3"]').waitFor({ timeout: 15000 });
   for (const p of [ana, bia]) await p.getByRole("button", { name: "Mostrar mensagens" }).click();
 
+  // Conta tudo o que chega ao navegador do admin, apareça ou não na tela.
+  await admin.evaluate(() => {
+    window.__chegou = 0;
+    window.__turmaQA.room().engine.on("dataPacketReceived", (p) => p.value?.case !== "speaker" && window.__chegou++);
+  });
+  const arrived = () => admin.evaluate(() => window.__chegou);
+
   await say(ana, "Alguém anotou a data?");
   await attach(ana, "rascunho.pdf");
   check("sem @admin: os outros convidados recebem mensagem e arquivo", (await seen(msg(bia, "Alguém anotou a data?"))) && (await seen(msg(bia, "rascunho.pdf"))));
   check("e quem mandou é avisado de que o admin não recebe", (await ana.locator("[data-turma-guests-only]").count()) === 2);
+
+  await admin.waitForTimeout(1000);
+  const quiet = await arrived();
+  check("nada disso chega nem ao navegador do admin", quiet === 0, `${quiet} pacotes`);
 
   const mark = ana.getByRole("button", { name: "@admin", exact: true });
   await mark.click();
@@ -56,6 +67,7 @@ try {
   const c = caption(admin, "Qual é a data da prova?");
   check("com @admin: passa como legenda na tela do admin, sem repetir a marca", (await seen(c)) && !(await c.innerText()).includes("@admin") && (await c.innerText()).includes("Ana"));
   if (process.env.FOTO) await admin.screenshot({ path: `${process.env.FOTO}-admin.png` });
+  check("prova do instrumento: a marcada é contada", (await arrived()) > quiet);
   check("os outros convidados também leem a pergunta", await seen(msg(bia, "Qual é a data da prova?")));
 
   await field(ana).fill("@admin");

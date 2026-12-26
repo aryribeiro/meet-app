@@ -1,6 +1,7 @@
 // Arquivos nas mensagens do grupo: vão cifrados pelo canal de dados, o servidor só repassa
 // e nada fica guardado nele.
 import type { Room } from "livekit-client";
+import { guestsOf } from "@/lib/client/turmaMedia";
 import { checkFile } from "@/lib/shared/chat";
 import { TURMA_FILE_BITRATE, TURMA_FILE_MAX_BITRATE } from "@/lib/shared/turma";
 
@@ -15,8 +16,11 @@ const MAX_AT_ONCE = 2;
  * Manda no ritmo que sobra do servidor: ele repete o arquivo para cada pessoa, e sem freio
  * a imagem de todos travaria durante o envio.
  */
-export async function sendTurmaFile(room: Room, seal: string, file: File, name: string, toAdmin: boolean, onProgress: (sent: number) => void): Promise<void> {
-  const writer = await room.localParticipant.streamBytes({ topic: FILE_TOPIC, name, totalSize: file.size, attributes: { selo: seal, ...(toAdmin ? { admin: "1" } : {}) } });
+export async function sendTurmaFile(room: Room, seal: string, file: File, name: string, reach: { toAdmin: boolean; guestsOnly: boolean }, onProgress: (sent: number) => void): Promise<void> {
+  const to = reach.guestsOnly ? guestsOf(room) : undefined;
+  // Lista vazia, para a biblioteca, é "todos".
+  if (to?.length === 0) return;
+  const writer = await room.localParticipant.streamBytes({ topic: FILE_TOPIC, name, totalSize: file.size, destinationIdentities: to, attributes: { selo: seal, ...(reach.toAdmin ? { admin: "1" } : {}) } });
   try {
     const start = performance.now();
     for (let at = 0; at < file.size; at += PIECE) {

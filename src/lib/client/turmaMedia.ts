@@ -4,6 +4,9 @@ import { RemoteVideoTrack, Track, type LocalTrack, type Participant, type Remote
 import { frameLines, isPortrait } from "@/lib/shared/video";
 import { RECORD_HEIGHT, RECORD_WIDTH, TURMA_PROFESSOR, jpegSize, recordLayout, wrapLines } from "@/lib/shared/turma";
 
+/** Só os outros convidados: o que não foi marcado com @admin nem chega ao navegador do admin. */
+export const guestsOf = (room: Room): string[] => [...room.remoteParticipants.values()].filter((p) => !isProfessor(p)).map((p) => p.identity);
+
 export const isProfessor = (p: Participant) => p.identity.startsWith(TURMA_PROFESSOR);
 
 /** O que pode ser ouvido: microfone de qualquer um; som de tela, só de professor. */

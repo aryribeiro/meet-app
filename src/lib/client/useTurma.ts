@@ -22,6 +22,7 @@ import {
   PHOTO_COUNTDOWN_MS,
   PHOTO_TOPIC,
   audible,
+  guestsOf,
   isProfessor,
   photoDesk,
   selfPortrait,
@@ -94,6 +95,8 @@ export interface TurmaOptions {
 
 const CHAT_TOPIC = "chat";
 const CHAT_KEEP = 300;
+/** Com folga para o maior texto permitido e o selo; acima disso não é mensagem da página. */
+const CHAT_MAX_BYTES = 32 * 1024;
 const preset = (p: { width: number; height: number; bitrate: number; fps: number }) =>
   new VideoPreset(p.width, p.height, p.bitrate, p.fps);
 
@@ -223,6 +226,22 @@ export function useTurma(opts: TurmaOptions) {
       const who = room.remoteParticipants.get(id);
       return mayWrite(who) && forMe(who, toAdmin);
     };
+    const chatArrived = (from: Participant, raw: { selo?: unknown } | null) => {
+      if (raw?.selo !== sealRef.current || !mayWrite(from)) return;
+      const msg = parseChatPayload(raw);
+      if (!msg || !forMe(from, callsAdmin(msg.text))) return;
+      const item = { id: `${from.identity}:${msg.id}`, who: from.identity, from: shownName(from.name ?? "", isProfessor(from)), professor: isProfessor(from), mine: false, text: msg.text, at: Date.now() };
+      setMessages((prev) => trimmed([...prev, item]));
+    };
+    // Conversa só entre convidados (ver `sendMessage`).
+    room.registerTextStreamHandler(CHAT_TOPIC, (reader, { identity }) => {
+      void (async () => {
+        let text = "";
+        for await (const part of reader) if (text.length <= CHAT_MAX_BYTES) text += part;
+        const from = room.remoteParticipants.get(identity);
+        if (from && !left && text.length <= CHAT_MAX_BYTES) chatArrived(from, JSON.parse(text) as { selo?: unknown } | null);
+      })().catch(() => undefined);
+    });
     receiveTurmaFiles(room, () => sealRef.current, accepts, {
       start: ({ id, from, name, size }) => {
         const who = room.remoteParticipants.get(from);
@@ -291,11 +310,7 @@ export function useTurma(opts: TurmaOptions) {
           const raw = JSON.parse(new TextDecoder().decode(bytes)) as { selo?: unknown } | null;
           if (raw?.selo !== sealRef.current) return;
           if (topic === PHOTO_TOPIC && isProfessor(from)) return portrait(from.identity);
-          if (topic !== CHAT_TOPIC || !mayWrite(from)) return;
-          const msg = parseChatPayload(raw);
-          if (!msg || !forMe(from, callsAdmin(msg.text))) return;
-          const item = { id: `${from.identity}:${msg.id}`, who: from.identity, from: shownName(from.name ?? "", isProfessor(from)), professor: isProfessor(from), mine: false, text: msg.text, at: Date.now() };
-          setMessages((prev) => trimmed([...prev, item]));
+          if (topic === CHAT_TOPIC) chatArrived(from, raw);
         } catch {
           // mensagem inválida: ignorada
         }
@@ -433,10 +448,19 @@ export function useTurma(opts: TurmaOptions) {
       return false;
     }
     const msg = { id: newChatId(), text, at: Date.now() };
-    void room.localParticipant
-      .publishData(new TextEncoder().encode(JSON.stringify({ ...msg, selo: sealRef.current })), { reliable: true, topic: CHAT_TOPIC })
-      .catch(() => setNotice("A mensagem não foi enviada. Tente de novo."));
-    setMessages((prev) => trimmed([...prev, { ...msg, who: room.localParticipant.identity, from: "Você", professor: false, mine: true, guestsOnly: !professor && !callsAdmin(text) }]));
+    const guestsOnly = !professor && !callsAdmin(text);
+    const packet = JSON.stringify({ ...msg, selo: sealRef.current });
+    const me = room.localParticipant;
+    const to = guestsOf(room);
+    const failed = () => setNotice("A mensagem não foi enviada. Tente de novo.");
+    if (!guestsOnly) {
+      void me.publishData(new TextEncoder().encode(packet), { reliable: true, topic: CHAT_TOPIC }).catch(failed);
+    } else if (to.length > 0) {
+      // Com a cifra ligada, `publishData` (2.26.3) esconde o destino do servidor, que entrega a todos.
+      // O envio em partes leva o destino por fora. Lista vazia seria "todos": aí não há para quem mandar.
+      void me.sendText(packet, { topic: CHAT_TOPIC, destinationIdentities: to }).catch(failed);
+    }
+    setMessages((prev) => trimmed([...prev, { ...msg, who: room.localParticipant.identity, from: "Você", professor: false, mine: true, guestsOnly }]));
     return true;
   }, [professor]);
 
@@ -447,6 +471,7 @@ export function useTurma(opts: TurmaOptions) {
       if (!r.ok) return setNotice(`${file.name}: ${r.reason}`);
       if (!room) return;
       const id = newChatId();
+      const guestsOnly = !professor && !toAdmin;
       const item: TurmaMessage = {
         id,
         who: room.localParticipant.identity,
@@ -455,13 +480,13 @@ export function useTurma(opts: TurmaOptions) {
         mine: true,
         text: r.name,
         at: Date.now(),
-        guestsOnly: !professor && !toAdmin,
+        guestsOnly,
         file: { size: file.size, bytes: 0, status: "sending" },
       };
       setMessages((prev) => trimmed([...prev, item]));
       sending.current = sending.current.then(async () => {
         try {
-          await sendTurmaFile(room, sealRef.current, file, r.name, toAdmin, (bytes) => patchFile(id, { bytes }));
+          await sendTurmaFile(room, sealRef.current, file, r.name, { toAdmin, guestsOnly }, (bytes) => patchFile(id, { bytes }));
           patchFile(id, { status: "done" });
         } catch {
           patchFile(id, { status: "failed" });
