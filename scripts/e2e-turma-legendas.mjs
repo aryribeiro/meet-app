@@ -49,13 +49,27 @@ try {
   const first = caption(admin, "Boa noite, professor!");
   check("admin com o chat escondido vê a legenda", await seen(first));
   const t0 = Date.now();
-  check("com o nome e a câmera de quem escreveu", (await first.innerText()).includes("Ana") && (await seen(first.locator("video"))));
+  /** A foto da bolinha: endereço, tamanho aberto e quanto a imagem varia (preta ou lisa = 0). */
+  const portrait = (loc) => loc.locator("img").evaluate(async (img) => {
+    await img.decode();
+    const c = Object.assign(document.createElement("canvas"), { width: img.naturalWidth, height: img.naturalHeight });
+    const x = c.getContext("2d");
+    x.drawImage(img, 0, 0);
+    const d = x.getImageData(0, 0, c.width, c.height).data;
+    let [lo, hi] = [255, 0];
+    for (let i = 1; i < d.length; i += 4) [lo, hi] = [Math.min(lo, d[i]), Math.max(hi, d[i])];
+    return { src: img.src, side: img.naturalWidth, range: hi - lo };
+  });
+  check("com o nome e a foto de quem escreveu", (await first.innerText()).includes("Ana") && (await seen(first.locator("img"))));
+  const photo = await portrait(first);
+  console.log(`  foto: ${photo.side} px, ${photo.src.length} letras no pacote`);
+  check("a foto mostra a câmera, nítida para a bolinha", photo.side === 192 && photo.range > 60, JSON.stringify([photo.side, photo.range]));
   await admin.waitForTimeout(700);
-  check("a câmera na bolinha está viva", await first.locator("video").evaluate((v) => v.videoWidth > 0 && !v.paused));
+  check("é uma foto parada, sem vídeo na legenda", (await first.locator("video").count()) === 0 && (await portrait(first)).src === photo.src);
   const [c, stage] = [await box(first), await box(admin.locator("[data-professor]"))];
   check("fica dentro do palco, no rodapé", c.x >= stage.x && c.y > stage.y + stage.height / 2 && c.y + c.height <= stage.y + stage.height, JSON.stringify([c, stage]));
   const letter = await first.evaluate((el) => Math.max(...[el, ...el.querySelectorAll("*")].filter((n) => n.textContent.trim()).map((n) => parseFloat(getComputedStyle(n).fontSize))));
-  const face = await box(first.locator("video"));
+  const face = await box(first.locator("img"));
   console.log(`  palco ${Math.round(stage.width)}x${Math.round(stage.height)}: letra ${letter.toFixed(1)} px, bolinha ${Math.round(face.height)} px`);
   check("letra e bolinha grandes, na proporção do palco", letter >= stage.height * 0.044 && face.height >= stage.height * 0.11);
   await admin.screenshot({ path: join(OUT, "legenda-pc.png") });
@@ -63,6 +77,20 @@ try {
   await gone(first, 12000);
   const shown = (Date.now() - t0) / 1000;
   check("e some sozinha, no tempo de ler", shown > 5 && shown < 8, `${shown.toFixed(1)} s`);
+  await say(ana, "@admin Posso ligar o microfone?");
+  await seen(caption(admin, "Posso ligar"));
+  const second = await portrait(caption(admin, "Posso ligar"));
+  check("cada mensagem leva uma foto nova", second.src !== photo.src && second.range > 60);
+  await ana.evaluate(() => window.__turmaQA.room().localParticipant.getTrackPublication("camera").track.mediaStreamTrack.enabled = false);
+  await say(ana, "@admin Fiquei sem câmera.");
+  check("sem câmera, a mensagem chega com a inicial do nome", (await seen(caption(admin, "Fiquei sem câmera"))) && (await caption(admin, "Fiquei sem câmera").locator("img, video").count()) === 0);
+  await ana.evaluate(() => window.__turmaQA.room().localParticipant.getTrackPublication("camera").track.mediaStreamTrack.enabled = true);
+  for (const n of [1, 2, 3]) await say(ana, `@admin Em ordem ${n}`);
+  await seen(caption(admin, "Em ordem 3"), 12000);
+  await button(admin, "Mostrar mensagens").click();
+  const order = (await admin.locator("main").innerText()).match(/Em ordem \d/g) ?? [];
+  check("mensagens seguidas chegam na ordem", order.slice(-3).join() === "Em ordem 1,Em ordem 2,Em ordem 3", order.join());
+  await button(admin, "Esconder mensagens").click();
   await say(admin, "Boa noite, Ana!");
   check("o convidado vê a legenda do admin", (await seen(caption(lucas, "Boa noite, Ana!"))) && (await caption(lucas, "Boa noite, Ana!").innerText()).includes("Admin:"));
   for (const [name, width, height] of [["em pé", 412, 839], ["deitado", 839, 370]]) {
@@ -143,6 +171,11 @@ try {
   check("no vídeo, a câmera do admin é um círculo no canto", Math.min(...middle) < 120 && Math.min(...corner) > 200 && Math.min(...old) > 230, JSON.stringify([middle, corner, old]));
   check("o que foi escrito antes do aviso não sai no vídeo", before > 230);
   check("o vídeo mostra a pergunta do convidado", during < 140);
+  // A câmera de mentira é verde, e a bolinha fica na coluna de 80 px. O corte acaba antes da resposta do admin.
+  const strip = spawnSync("ffmpeg", ["-v", "error", "-i", join(OUT, "video-pergunta.png"), "-vf", "crop=2:290:80:640,format=rgb24", "-f", "rawvideo", "-"]).stdout;
+  let green = 0;
+  for (let i = 0; i < strip.length; i += 6) if (strip[i + 1] > strip[i] + 40 && strip[i + 1] > strip[i + 2] + 40) green++;
+  check("com a foto dele na bolinha", green > 20, `${green} linhas verdes`);
   check("e a resposta do admin, mesmo com o chat dele aberto", reply < 140);
   check("e fica limpo depois", after > 230);
 
@@ -150,7 +183,7 @@ try {
   await button(admin, "Esconder mensagens").click();
   await ana.getByLabel("Sua mensagem").fill("@admin");
   await ana.locator("[data-chat-file]").setInputFiles({ name: "relatorio.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 teste") });
-  check("arquivo passa com o nome", await seen(caption(admin, "📎 relatorio.pdf")));
+  check("arquivo passa com o nome e a foto", (await seen(caption(admin, "📎 relatorio.pdf"))) && (await portrait(caption(admin, "📎 relatorio.pdf"))).range > 60);
   console.log("  arquivos em", OUT);
 } catch (err) {
   check("roteiro completo", false, String(err));

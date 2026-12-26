@@ -28,6 +28,7 @@ import {
   photoDesk,
   selfPortrait,
   sendPortrait,
+  stillFace,
   recordsSmoothly,
   startRecording,
   type PhotoDesk,
@@ -43,6 +44,7 @@ import {
   TURMA_THUMB,
   callsAdmin,
   captionsAt,
+  facePhoto,
   screenCapture,
   screenSend,
   shelf,
@@ -81,6 +83,8 @@ export interface TurmaMessage {
   at: number;
   /** Escrita por mim, convidado, sem marcar o admin: ele não recebe. */
   guestsOnly?: boolean;
+  /** De convidado para o admin: um quadro da câmera dele na hora do envio (endereço `data:`). */
+  photo?: string;
   file?: FileTransfer;
 }
 
@@ -163,6 +167,7 @@ export function useTurma(opts: TurmaOptions) {
   }, []);
   /** Um envio por vez: o próximo espera o anterior. */
   const sending = useRef<Promise<void>>(Promise.resolve());
+  const posting = useRef<Promise<void>>(Promise.resolve());
   const [notice, setNotice] = useState<string | null>(null);
   const onEndRef = useRef(opts.onEnd);
   onEndRef.current = opts.onEnd;
@@ -245,11 +250,11 @@ export function useTurma(opts: TurmaOptions) {
       const who = room.remoteParticipants.get(id);
       return mayWrite(who) && forMe(who, toAdmin);
     };
-    const chatArrived = (from: Participant, raw: { selo?: unknown } | null) => {
+    const chatArrived = (from: Participant, raw: { selo?: unknown; foto?: unknown } | null) => {
       if (raw?.selo !== sealRef.current || !mayWrite(from)) return;
       const msg = parseChatPayload(raw);
       if (!msg || !forMe(from, callsAdmin(msg.text))) return;
-      const item = { id: `${from.identity}:${msg.id}`, who: from.identity, from: shownName(from.name ?? "", isProfessor(from)), professor: isProfessor(from), mine: false, text: msg.text, at: Date.now() };
+      const item = { id: `${from.identity}:${msg.id}`, who: from.identity, from: shownName(from.name ?? "", isProfessor(from)), professor: isProfessor(from), mine: false, text: msg.text, at: Date.now(), photo: facePhoto(raw.foto) ?? undefined };
       setMessages((prev) => trimmed([...prev, item]));
     };
     // Conversa só entre convidados (ver `sendMessage`).
@@ -262,7 +267,7 @@ export function useTurma(opts: TurmaOptions) {
       })().catch(() => undefined);
     });
     receiveTurmaFiles(room, () => sealRef.current, accepts, {
-      start: ({ id, from, name, size }) => {
+      start: ({ id, from, name, size, photo }) => {
         const who = room.remoteParticipants.get(from);
         const admin = Boolean(who && isProfessor(who));
         const item: TurmaMessage = {
@@ -273,6 +278,7 @@ export function useTurma(opts: TurmaOptions) {
           mine: false,
           text: name,
           at: Date.now(),
+          photo,
           file: { size, bytes: 0, status: "receiving" },
         };
         setMessages((prev) => trimmed([...prev, item]));
@@ -485,20 +491,26 @@ export function useTurma(opts: TurmaOptions) {
     }
     const msg = { id: newChatId(), text, at: Date.now() };
     const guestsOnly = !professor && !callsAdmin(text);
-    const packet = JSON.stringify({ ...msg, selo: sealRef.current });
+    const packet = (foto?: string | null) => JSON.stringify({ ...msg, selo: sealRef.current, ...(foto ? { foto } : {}) });
     const me = room.localParticipant;
     const to = guestsOf(room);
     const failed = () => setNotice("A mensagem não foi enviada. Tente de novo.");
-    if (!guestsOnly) {
-      void me.publishData(new TextEncoder().encode(packet), { reliable: true, topic: CHAT_TOPIC }).catch(failed);
+    if (professor) {
+      void me.publishData(new TextEncoder().encode(packet()), { reliable: true, topic: CHAT_TOPIC }).catch(failed);
+    } else if (!guestsOnly) {
+      // Fotografa já; a fila mantém a ordem das mensagens se uma foto demorar mais que a seguinte.
+      const photo = stillFace(stream.getVideoTracks()[0]);
+      posting.current = posting.current
+        .then(async () => me.publishData(new TextEncoder().encode(packet(await photo)), { reliable: true, topic: CHAT_TOPIC }))
+        .catch(failed);
     } else if (to.length > 0) {
       // Com a cifra ligada, `publishData` (2.26.3) esconde o destino do servidor, que entrega a todos.
       // O envio em partes leva o destino por fora. Lista vazia seria "todos": aí não há para quem mandar.
-      void me.sendText(packet, { topic: CHAT_TOPIC, destinationIdentities: to }).catch(failed);
+      void me.sendText(packet(), { topic: CHAT_TOPIC, destinationIdentities: to }).catch(failed);
     }
     setMessages((prev) => trimmed([...prev, { ...msg, who: room.localParticipant.identity, from: "Você", professor: false, mine: true, guestsOnly }]));
     return true;
-  }, [professor]);
+  }, [professor, stream]);
 
   const sendFile = useCallback(
     (file: File, toAdmin: boolean): void => {
@@ -520,9 +532,10 @@ export function useTurma(opts: TurmaOptions) {
         file: { size: file.size, bytes: 0, status: "sending" },
       };
       setMessages((prev) => trimmed([...prev, item]));
+      const photo = !professor && toAdmin ? stillFace(stream.getVideoTracks()[0]) : null;
       sending.current = sending.current.then(async () => {
         try {
-          await sendTurmaFile(room, sealRef.current, file, r.name, { toAdmin, guestsOnly }, (bytes) => patchFile(id, { bytes }));
+          await sendTurmaFile(room, sealRef.current, file, r.name, { toAdmin, guestsOnly, photo: await photo }, (bytes) => patchFile(id, { bytes }));
           patchFile(id, { status: "done" });
         } catch {
           patchFile(id, { status: "failed" });
@@ -530,7 +543,7 @@ export function useTurma(opts: TurmaOptions) {
         }
       });
     },
-    [patchFile, professor],
+    [patchFile, professor, stream],
   );
 
   const stopRecording = useCallback(async () => {
@@ -580,6 +593,7 @@ export function useTurma(opts: TurmaOptions) {
             name: m.mine ? shownName(room.localParticipant.name ?? "", true) : m.from,
             admin: m.professor || m.mine,
             text: captionText(m),
+            photo: m.photo,
           })),
       );
       if (!rec) return;

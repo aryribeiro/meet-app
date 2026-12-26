@@ -418,8 +418,8 @@ function Chat({
 }
 
 /**
- * Com as mensagens escondidas, elas passam no rodapé como legenda de filme, com a câmera e o
- * nome de quem escreveu, e somem sozinhas. Clicar abre as mensagens, pronto para responder.
+ * Com as mensagens escondidas, elas passam no rodapé como legenda de filme, com o nome e a foto do
+ * convidado na hora do envio (do admin, a câmera), e somem sozinhas. Clicar abre as mensagens, pronto para responder.
  */
 function Captions({
   messages,
@@ -444,7 +444,7 @@ function Captions({
   return (
     <div role="log" aria-label="Mensagens recentes" className={`flex flex-col items-start justify-end gap-1.5 ${className}`}>
       {list.map(({ item: m, end }) => {
-        const camera = people.find((p) => p.id === m.who)?.camera;
+        const camera = m.professor && people.find((p) => p.id === m.who)?.camera;
         return (
           <button
             key={m.id}
@@ -456,7 +456,13 @@ function Captions({
             style={{ opacity: end - now < 400 ? 0 : 1 }}
           >
             <span className="relative flex size-[max(36px,12cqh)] shrink-0 items-center justify-center overflow-hidden rounded-full bg-[color:var(--color-panel-2)] text-[max(16px,6cqh)] font-bold">
-              {camera ? <Video track={camera} /> : [...m.from][0]?.toUpperCase()}
+              {m.photo ? (
+                <img src={m.photo} alt="" className="size-full object-cover" />
+              ) : camera ? (
+                <Video track={camera} />
+              ) : (
+                [...m.from][0]?.toUpperCase()
+              )}
             </span>
             <span className="min-w-0">
               <span className="block truncate text-[max(12px,3.5cqh)] font-semibold leading-tight">
@@ -758,7 +764,7 @@ export function TurmaScreen({
           <Brief ms={10_000}>
             <p role="status" data-turma-recording-notice className={note}>
               <span className="text-[color:var(--color-danger)]">●</span> Esta reunião está sendo gravada pelo admin. Sua voz entra. Se você
-              escrever ao @admin, entram também a mensagem, seu nome e sua câmera em miniatura.
+              escrever ao @admin, entram também a mensagem, seu nome e uma foto sua tirada nessa hora.
             </p>
           </Brief>
         )

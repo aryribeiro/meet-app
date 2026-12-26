@@ -3,7 +3,7 @@
 import { RemoteVideoTrack, Track, type LocalTrack, type Participant, type RemoteTrack, type Room } from "livekit-client";
 import { Mp4Index } from "@/lib/shared/mp4";
 import { frameLines, isPortrait } from "@/lib/shared/video";
-import { RECORD_FACE, RECORD_GAP, RECORD_HEIGHT, RECORD_WIDTH, TURMA_PROFESSOR, jpegSize, recordLayout, wrapLines } from "@/lib/shared/turma";
+import { FACE_MAX_CHARS, FACE_SIDE, RECORD_FACE, RECORD_GAP, RECORD_HEIGHT, RECORD_WIDTH, TURMA_PROFESSOR, jpegSize, recordLayout, wrapLines } from "@/lib/shared/turma";
 
 /** Só os outros convidados: o que não foi marcado com @admin nem chega ao navegador do admin. */
 export const guestsOf = (room: Room): string[] => [...room.remoteParticipants.values()].filter((p) => !isProfessor(p)).map((p) => p.identity);
@@ -82,7 +82,7 @@ class Watcher {
   }
 }
 
-type Picture = HTMLVideoElement | ImageBitmap;
+type Picture = HTMLVideoElement | HTMLImageElement | ImageBitmap;
 const sizeOf = (p: Picture): [number, number] => (p instanceof HTMLVideoElement ? [p.videoWidth, p.videoHeight] : [p.width, p.height]);
 
 /** Preenche o quadro; celular em pé (e tela) entra inteiro, sem cortar cabeça nem texto. */
@@ -227,11 +227,13 @@ export const recordsSmoothly = () => FORMATS.some((f) => f.startsWith("video/mp4
 /** Mensagem do grupo passando no rodapé do vídeo. */
 export interface RecordedCaption {
   id: string;
-  /** Identidade de quem escreveu: a câmera dele vai na bolinha. */
+  /** Identidade de quem escreveu: a câmera do admin vai na bolinha. */
   who: string;
   name: string;
   admin: boolean;
   text: string;
+  /** Foto do convidado na hora do envio (endereço `data:`). */
+  photo?: string;
 }
 
 /** Aprovado pelo dono assistindo ao vídeo; ao vivo a letra é maior (Captions, em TurmaScreen). */
@@ -302,12 +304,7 @@ export async function startRecording(
     const admins = people.filter(isProfessor);
     const screen = admins.map((p) => videoTrack(p, Track.Source.ScreenShare)).find(Boolean);
     const cameras = admins.flatMap((p) => (p === room.localParticipant ? [] : (videoTrack(p, Track.Source.Camera) ?? [])));
-    const talking = new Set(captions().map((c) => c.who));
-    const faces = people.flatMap((p) =>
-      talking.has(p.identity) && !isProfessor(p) ? (videoTrack(p, Track.Source.Camera) ?? []) : [],
-    );
     watcher.keep([
-      ...faces.map((track) => ({ track, width: 320, height: 180 })),
       ...cameras.map((track) => ({ track, width: 1280, height: 720 })),
       ...(screen ? [{ track: screen, width: RECORD_WIDTH, height: RECORD_HEIGHT }] : []),
     ]);
@@ -331,9 +328,21 @@ export async function startRecording(
   };
 
   const wrapped = new Map<string, { lines: string[]; width: number }>();
+  const photos = new Map<string, HTMLImageElement>();
+  const photoOf = (c: RecordedCaption): HTMLImageElement | null => {
+    if (!c.photo) return null;
+    let img = photos.get(c.id);
+    if (!img) {
+      img = new Image();
+      img.src = c.photo;
+      photos.set(c.id, img);
+    }
+    return img.complete && img.naturalWidth > 0 ? img : null;
+  };
   /** As mesmas legendas da tela, da mais nova (embaixo) para a mais antiga. */
   const paintCaptions = (list: RecordedCaption[], maxWidth: number) => {
     for (const k of wrapped.keys()) if (!list.some((c) => k === `${c.id}@${maxWidth}`)) wrapped.delete(k);
+    for (const id of photos.keys()) if (!list.some((c) => id === c.id)) photos.delete(id);
     const { pad, face, line } = CAPTION;
     let bottom = canvas.height - CAPTION.margin;
     ctx.save();
@@ -361,8 +370,8 @@ export async function startRecording(
       ctx.fill();
 
       const who = c.who === room.localParticipant.identity ? room.localParticipant : room.remoteParticipants.get(c.who);
-      const track = who ? videoTrack(who, Track.Source.Camera) : null;
-      const pic = who === room.localParticipant ? (track && self.videoWidth > 0 ? self : null) : watcher.get(track);
+      const track = who && c.admin ? videoTrack(who, Track.Source.Camera) : null;
+      const pic = !c.admin ? photoOf(c) : who === room.localParticipant ? (track && self.videoWidth > 0 ? self : null) : watcher.get(track);
       ctx.save();
       ctx.beginPath();
       ctx.arc(x + pad + face / 2, y + pad + face / 2, face / 2, 0, Math.PI * 2);
@@ -370,9 +379,7 @@ export async function startRecording(
       ctx.fillStyle = "#1c2430";
       ctx.fillRect(x + pad, y + pad, face, face);
       if (pic) {
-        const scale = Math.max(face / pic.videoWidth, face / pic.videoHeight);
-        const [w, h] = [pic.videoWidth * scale, pic.videoHeight * scale];
-        ctx.drawImage(pic, x + pad + (face - w) / 2, y + pad + (face - h) / 2, w, h);
+        draw(ctx, pic, x + pad, y + pad, face, face, "cover");
       } else {
         ctx.fillStyle = "#ffffff";
         ctx.font = `600 36px ${FONT}`;
@@ -434,15 +441,10 @@ export async function startRecording(
   const clockUrl = URL.createObjectURL(new Blob([`setInterval(() => postMessage(0), ${1000 / FPS})`], { type: "text/javascript" }));
   const clock = new Worker(clockUrl);
   let ticks = 0;
-  let talking = "";
   sync();
   clock.onmessage = () => {
-    const list = captions();
-    // Alguém novo escreveu: a câmera dele é pedida já, sem esperar a volta do segundo.
-    const now = list.map((c) => c.who).join();
-    if (ticks++ % FPS === 0 || now !== talking) sync();
-    talking = now;
-    paint(list);
+    if (ticks++ % FPS === 0) sync();
+    paint(captions());
   };
 
   // Sem teto aqui: o relógio já dita 30 por segundo, e dois limites juntos perdem quadros.
@@ -507,6 +509,36 @@ export async function selfPortrait(camera: MediaStreamTrack, at: number): Promis
     canvas.height = video.videoHeight;
     canvas.getContext("2d")!.drawImage(video, 0, 0);
     return await new Promise((r) => canvas.toBlob(r, "image/jpeg", 0.92));
+  } finally {
+    video.srcObject = null;
+    copy.stop();
+  }
+}
+
+/** Um quadro da câmera, agora, para ir com a mensagem ao admin. null = sem câmera: a mensagem vai sem foto. */
+export async function stillFace(camera: MediaStreamTrack | undefined): Promise<string | null> {
+  if (!camera?.enabled || camera.muted || camera.readyState !== "live") return null;
+  const copy = camera.clone();
+  const video = document.createElement("video");
+  try {
+    video.muted = true;
+    video.playsInline = true;
+    video.srcObject = new MediaStream([copy]);
+    // Câmera que não responde não segura a mensagem.
+    await Promise.race([video.play(), new Promise((r) => setTimeout(r, 1000))]);
+    if (!video.videoWidth) return null;
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = FACE_SIDE;
+    const ctx = canvas.getContext("2d", { alpha: false })!;
+    ctx.imageSmoothingQuality = "high";
+    draw(ctx, video, 0, 0, FACE_SIDE, FACE_SIDE, "cover");
+    for (const quality of [0.8, 0.6, 0.4]) {
+      const photo = canvas.toDataURL("image/jpeg", quality);
+      if (photo.length <= FACE_MAX_CHARS) return photo;
+    }
+    return null;
+  } catch {
+    return null;
   } finally {
     video.srcObject = null;
     copy.stop();

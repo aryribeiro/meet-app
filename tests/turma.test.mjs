@@ -1,6 +1,6 @@
 // Regras puras do modo turma: nome mostrado e tamanho declarado no JPEG.
 import { check, summary } from "./_helpers.mjs";
-import { callsAdmin, captionsAt, jpegSize, recordLayout, screenCapture, screenSend, shelf, shownName, turmaSeal, withoutCall, wrapLines } from "../src/lib/shared/turma.ts";
+import { FACE_MAX_CHARS, callsAdmin, captionsAt, facePhoto, jpegSize, recordLayout, screenCapture, screenSend, shelf, shownName, turmaSeal, withoutCall, wrapLines } from "../src/lib/shared/turma.ts";
 
 const name = (raw, admin, want) => check(`${admin ? "admin" : "convidado"} "${raw}" aparece como "${want}"`, shownName(raw, admin) === want, shownName(raw, admin));
 name("Ary", true, "Ary");
@@ -27,6 +27,12 @@ check("marcador sem tamanho antes do quadro não esconde uma imagem gigante", [0
 check("PNG não passa", jpegSize(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0, 0, 0, 0, 0])) === null);
 check("JPEG cortado ou sem quadro não passa", jpegSize(jpeg(10, 10).slice(0, 9)) === null && jpegSize(new Uint8Array(0)) === null);
 check("segmento de tamanho zero não prende o leitor", jpegSize(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0])) === null);
+const face = (bytes, type = "jpeg") => `data:image/${type};base64,${Buffer.from(bytes).toString("base64")}`;
+const good = face(jpeg(192, 192));
+check("foto da legenda: aceita um JPEG pequeno", facePhoto(good) === good);
+check("foto da legenda: recusa imagem gigante, mesmo com poucos bytes", facePhoto(face(jpeg(60000, 60000))) === null && facePhoto(face(jpeg(193, 10))) === null);
+check("foto da legenda: recusa outro formato, endereço de fora e lixo", [face(jpeg(10, 10), "svg+xml"), "https://exemplo.com/a.jpg", `${good}" onerror="x`, face([1, 2, 3]), "", null, 7, {}].every((v) => facePhoto(v) === null));
+check("foto da legenda: recusa acima do teto", facePhoto(face([...jpeg(10, 10), ...new Uint8Array(FACE_MAX_CHARS)])) === null);
 const at = (screen, n) => recordLayout(screen, n).map((b) => [b.x, b.y, b.width, b.height].join(",")).join(" ");
 check("gravação: câmera do admin ocupa tudo", at(false, 1) === "0,0,1920,1080", at(false, 1));
 check("gravação: apresentando, câmera em círculo no canto inferior direito", at(true, 1) === "1680,840,216,216", at(true, 1));

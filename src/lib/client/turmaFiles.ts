@@ -3,7 +3,7 @@
 import type { Room } from "livekit-client";
 import { guestsOf } from "@/lib/client/turmaMedia";
 import { checkFile } from "@/lib/shared/chat";
-import { TURMA_FILE_BITRATE, TURMA_FILE_MAX_BITRATE } from "@/lib/shared/turma";
+import { TURMA_FILE_BITRATE, TURMA_FILE_MAX_BITRATE, facePhoto } from "@/lib/shared/turma";
 
 const FILE_TOPIC = "arquivo";
 const PIECE = 64 * 1024;
@@ -16,11 +16,11 @@ const MAX_AT_ONCE = 2;
  * Manda no ritmo que sobra do servidor: ele repete o arquivo para cada pessoa, e sem freio
  * a imagem de todos travaria durante o envio.
  */
-export async function sendTurmaFile(room: Room, seal: string, file: File, name: string, reach: { toAdmin: boolean; guestsOnly: boolean }, onProgress: (sent: number) => void): Promise<void> {
+export async function sendTurmaFile(room: Room, seal: string, file: File, name: string, reach: { toAdmin: boolean; guestsOnly: boolean; photo: string | null }, onProgress: (sent: number) => void): Promise<void> {
   const to = reach.guestsOnly ? guestsOf(room) : undefined;
   // Lista vazia, para a biblioteca, é "todos".
   if (to?.length === 0) return;
-  const writer = await room.localParticipant.streamBytes({ topic: FILE_TOPIC, name, totalSize: file.size, destinationIdentities: to, attributes: { selo: seal, ...(reach.toAdmin ? { admin: "1" } : {}) } });
+  const writer = await room.localParticipant.streamBytes({ topic: FILE_TOPIC, name, totalSize: file.size, destinationIdentities: to, attributes: { selo: seal, ...(reach.toAdmin ? { admin: "1" } : {}), ...(reach.photo ? { foto: reach.photo } : {}) } });
   try {
     const start = performance.now();
     for (let at = 0; at < file.size; at += PIECE) {
@@ -43,6 +43,7 @@ export interface IncomingFile {
   from: string;
   name: string;
   size: number;
+  photo?: string;
 }
 
 /** O nome e o tamanho vêm de fora: passam pela mesma conferência de quem envia. */
@@ -68,7 +69,7 @@ export function receiveTurmaFiles(
       active.set(identity, busy + 1);
       // Número nosso: o identificador do envio é escolhido por quem manda, e pode repetir.
       const id = `arquivo:${++count}`;
-      on.start({ id, from: identity, name: ok.name, size });
+      on.start({ id, from: identity, name: ok.name, size, photo: facePhoto(reader.info.attributes?.["foto"]) ?? undefined });
       try {
         const parts: Uint8Array[] = [];
         let got = 0;

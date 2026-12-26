@@ -123,6 +123,21 @@ export function jpegSize(b: Uint8Array): { width: number; height: number } | nul
   return null;
 }
 
+/** Foto de quem escreve ao admin, dentro da mensagem: quadrada e leve, porque vai num pacote só. */
+export const FACE_SIDE = 192;
+export const FACE_MAX_CHARS = 12_000;
+const FACE_PREFIX = "data:image/jpeg;base64,";
+
+/** Confere a foto que veio de fora; null = a legenda fica com a inicial do nome. */
+export function facePhoto(raw: unknown): string | null {
+  if (typeof raw !== "string" || raw.length > FACE_MAX_CHARS || !raw.startsWith(FACE_PREFIX)) return null;
+  const body = raw.slice(FACE_PREFIX.length);
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(body) || body.length % 4 !== 0) return null;
+  // Poucos bytes podem abrir numa imagem gigante: vale o tamanho escrito no arquivo.
+  const size = jpegSize(Uint8Array.from(atob(body), (c) => c.charCodeAt(0)));
+  return size && size.width > 0 && size.height > 0 && Math.max(size.width, size.height) <= FACE_SIDE ? raw : null;
+}
+
 interface Box {
   x: number;
   y: number;
