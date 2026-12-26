@@ -910,8 +910,8 @@ export function TurmaScreen({
         {chatButton}
         <TextButton
           icon="👥"
-          label={showClass ? "Esconder convidados" : "Mostrar convidados"}
-          title={showClass ? "Esconder convidados" : "Mostrar convidados"}
+          label={showClass ? "Ocultar" : "Mostrar"}
+          title={showClass ? "Ocultar convidados" : "Mostrar convidados"}
           onClick={() => setShowClass(!showClass)}
         />
         {professor && (
