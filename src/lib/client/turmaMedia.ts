@@ -1,7 +1,6 @@
 // Gravação e foto da aula. Tudo é montado no computador do professor e salvo nele:
 // nada disto passa por servidor nosso.
 import { RemoteVideoTrack, Track, type ByteStreamReader, type LocalTrack, type Participant, type RemoteTrack, type Room } from "livekit-client";
-import type { FromRecordWorker, ToRecordWorker } from "@/lib/client/recordWorker";
 import { Mp4Index } from "@/lib/shared/mp4";
 import { frameLines, isPortrait } from "@/lib/shared/video";
 import { FACE_MAX_CHARS, FACE_SIDE, RECORD_FACE, RECORD_GAP, RECORD_HEIGHT, RECORD_WIDTH, TURMA_PHOTO_SIDE, TURMA_PROFESSOR, jpegSize, recordLayout, shownName, wrapLines } from "@/lib/shared/turma";
@@ -93,14 +92,12 @@ function draw(ctx: CanvasRenderingContext2D, pic: Picture, x: number, y: number,
   const whole = fit === "whole" || (fit === "auto" && isPortrait(pw, ph));
   let scale = whole ? Math.min(w / pw, h / ph) : Math.max(w / pw, h / ph);
   // Esticar uma tela 2% só borraria as letras: quase do tamanho, vai ponto por ponto.
-  const zoom = ctx.getTransform().a;
-  if (fit === "whole" && scale * zoom > 1 && scale * zoom < 1.06) scale = 1 / zoom;
-  const snap = (v: number) => Math.round(v * zoom) / zoom;
+  if (fit === "whole" && scale > 1 && scale < 1.06) scale = 1;
   ctx.save();
   ctx.beginPath();
   ctx.rect(x, y, w, h);
   ctx.clip();
-  ctx.drawImage(pic, snap(x + (w - pw * scale) / 2), snap(y + (h - ph * scale) / 2), pw * scale, ph * scale);
+  ctx.drawImage(pic, Math.round(x + (w - pw * scale) / 2), Math.round(y + (h - ph * scale) / 2), pw * scale, ph * scale);
   ctx.restore();
 }
 
@@ -123,14 +120,11 @@ function download(blob: Blob, name: string): void {
 const FPS = 30;
 /** Folga para vídeo dentro da tela apresentada; imagem parada gasta bem menos. */
 const VIDEO_BITRATE = 16_000_000;
-const LARGE_BITRATE = 24_000_000;
 /** Sem "salvar como" (Firefox, Safari) tudo espera na memória até o fim: arquivo menor. */
 const MEMORY_BITRATE = 3_000_000;
 /** De quanto em quanto tempo o que foi gravado passa a existir de verdade no disco. */
 const COMMIT_MS = 5 * 60_000;
 // MP4 abre em qualquer aparelho; WebM é o que o Firefox sabe gravar.
-/** Acima de 1080p o H.264 pede um nível maior. */
-const LARGE_FORMAT = "video/mp4;codecs=avc1.640033,mp4a.40.2";
 const FORMATS = [
   "video/mp4;codecs=avc1.640028,mp4a.40.2",
   "video/mp4;codecs=avc1.4D0028,mp4a.40.2",
@@ -222,12 +216,6 @@ export interface Recording {
   stop(): Promise<void>;
 }
 
-/** Só o Chrome e o Edge têm: montar o vídeo na memória, sem ida e volta pela placa de vídeo. */
-interface Breakout {
-  MediaStreamTrackGenerator?: new (o: { kind: "video" }) => MediaStreamTrack & { writable: WritableStream<VideoFrame> };
-  MediaStreamTrackProcessor?: new (o: { track: MediaStreamTrack }) => { readable: ReadableStream<VideoFrame> };
-}
-
 export const canRecord = () => typeof MediaRecorder === "function" && typeof AudioContext === "function";
 
 /**
@@ -263,17 +251,13 @@ export async function startRecording(
   captions: () => RecordedCaption[],
   /** Foto escolhida ao entrar: fica no lugar da câmera desligada. */
   photoUrl: (identity: string) => string | undefined,
-  /** Linhas do vídeo: 1440 num monitor maior que 1080p, para o arquivo ficar nítido como a tela. */
-  lines: number,
 ): Promise<Recording | null> {
-  const pick = (window as unknown as { showSaveFilePicker?: SavePicker }).showSaveFilePicker;
-  const { MediaStreamTrackGenerator: Generator, MediaStreamTrackProcessor: Processor } = window as unknown as Breakout;
-  const large = Boolean(pick && Generator && Processor) && lines > RECORD_HEIGHT && MediaRecorder.isTypeSupported(LARGE_FORMAT);
-  const mime = large ? LARGE_FORMAT : FORMATS.find((f) => MediaRecorder.isTypeSupported(f));
+  const mime = FORMATS.find((f) => MediaRecorder.isTypeSupported(f));
   if (!mime) throw new Error("Este navegador não grava vídeo.");
   const type = mime.split(";")[0]!;
   const ext = type === "video/mp4" ? ".mp4" : ".webm";
   const name = `reuniao-${stamp()}${ext}`;
+  const pick = (window as unknown as { showSaveFilePicker?: SavePicker }).showSaveFilePicker;
   const index = type === "video/mp4" ? new Mp4Index() : null;
   let sink: Sink;
   if (pick) {
@@ -291,15 +275,10 @@ export async function startRecording(
   await announce();
 
   const canvas = document.createElement("canvas");
-  // Tudo é desenhado em medidas de 1080p; no vídeo maior, só a escala muda.
-  const zoom = large ? lines / RECORD_HEIGHT : 1;
-  canvas.width = RECORD_WIDTH * zoom;
-  canvas.height = RECORD_HEIGHT * zoom;
-  const whole = canvas.getContext("2d", { alpha: false })!;
-  whole.scale(zoom, zoom);
-  whole.imageSmoothingQuality = "high";
-  /** Onde se desenha agora: o quadro inteiro ou, com a tela indo direto, só o que vai por cima dela. */
-  let ctx = whole;
+  canvas.width = RECORD_WIDTH;
+  canvas.height = RECORD_HEIGHT;
+  const ctx = canvas.getContext("2d", { alpha: false })!;
+  ctx.imageSmoothingQuality = "high";
   // A câmera deste computador entra em 1080p; a que vai para os convidados continua em 720p.
   let mine: MediaStreamTrack | null = null;
   let mineOf: MediaStreamTrack | null = null;
@@ -322,7 +301,6 @@ export async function startRecording(
   };
   await followCamera();
   const watcher = new Watcher();
-  let direct = false;
   const audio = new AudioContext({ sampleRate: 48_000 });
   await audio.resume();
   const mix = audio.createMediaStreamDestination();
@@ -340,8 +318,7 @@ export async function startRecording(
     const cameras = admins.flatMap((p) => (p === room.localParticipant ? [] : (videoTrack(p, Track.Source.Camera) ?? [])));
     watcher.keep([
       ...cameras.map((track) => ({ track, width: 1280, height: 720 })),
-      // Indo direto, a tela não precisa ser desenhada de novo aqui.
-      ...(screen && !direct ? [{ track: screen, width: RECORD_WIDTH, height: RECORD_HEIGHT }] : []),
+      ...(screen ? [{ track: screen, width: RECORD_WIDTH, height: RECORD_HEIGHT }] : []),
     ]);
     const heard = new Set<MediaStreamTrack>();
     for (const p of people) {
@@ -377,12 +354,9 @@ export async function startRecording(
   const photoOf = (c: RecordedCaption) => load(photos, c.id, c.photo);
   const faces = new Map<string, HTMLImageElement>();
   /** Câmera desligada: a foto escolhida ao entrar ou a inicial do nome, como na tela. */
-  const faceOf = (p: Participant) => {
-    const url = photoUrl(p.identity);
-    return load(faces, `${p.identity} ${url}`, url);
-  };
   const paintFace = (p: Participant, x: number, y: number, w: number, h: number, round: boolean) => {
-    const photo = faceOf(p);
+    const url = photoUrl(p.identity);
+    const photo = load(faces, `${p.identity} ${url}`, url);
     ctx.save();
     ctx.fillStyle = "#1c2430";
     ctx.fillRect(x, y, w, h);
@@ -403,11 +377,11 @@ export async function startRecording(
     ctx.restore();
   };
   /** As mesmas legendas da tela, da mais nova (embaixo) para a mais antiga. */
-  const paintCaptions = (list: RecordedCaption[], maxWidth: number): number => {
+  const paintCaptions = (list: RecordedCaption[], maxWidth: number) => {
     for (const k of wrapped.keys()) if (!list.some((c) => k === `${c.id}@${maxWidth}`)) wrapped.delete(k);
     for (const id of photos.keys()) if (!list.some((c) => id === c.id)) photos.delete(id);
     const { pad, face, line } = CAPTION;
-    let bottom = RECORD_HEIGHT - CAPTION.margin;
+    let bottom = canvas.height - CAPTION.margin;
     ctx.save();
     ctx.textBaseline = "middle";
     for (const c of [...list].reverse()) {
@@ -465,21 +439,21 @@ export async function startRecording(
       bottom = y - CAPTION.gap;
     }
     ctx.restore();
-    return bottom;
   };
 
-  const cast = () => {
+  const paint = (list: RecordedCaption[]) => {
     // Quem apresenta primeiro, depois este admin: a ponta do canto é de quem apresenta.
     const presents = (p: Participant) => Number(Boolean(videoTrack(p, Track.Source.ScreenShare)));
     const admins = everyone(room).filter(isProfessor).sort((a, b) => presents(b) - presents(a));
-    return { admins, shared: admins.map((p) => videoTrack(p, Track.Source.ScreenShare)).find(Boolean) ?? null };
-  };
-  /** `still`: só o aro com a foto ou a inicial; a câmera entra por cima, fora daqui. */
-  const paintAdmins = ({ admins, shared }: ReturnType<typeof cast>, still = false) => {
+    ctx.fillStyle = "#0b0f14";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    const shared = admins.map((p) => videoTrack(p, Track.Source.ScreenShare)).find(Boolean) ?? null;
+    const screen = watcher.get(shared);
+    if (screen) draw(ctx, screen, 0, 0, canvas.width, canvas.height, "whole");
     const show = (p: Participant, s: { x: number; y: number; width: number; height: number }, round: boolean) => {
       const track = videoTrack(p, Track.Source.Camera);
       const live = p === room.localParticipant ? (track && self.videoWidth > 0 ? self : null) : watcher.get(track);
-      if (live && !still) draw(ctx, live, s.x, s.y, s.width, s.height, round ? "cover" : "auto");
+      if (live) draw(ctx, live, s.x, s.y, s.width, s.height, round ? "cover" : "auto");
       else paintFace(p, s.x, s.y, s.width, s.height, round);
     };
     recordLayout(Boolean(shared), admins.length).forEach((s, i) => {
@@ -498,124 +472,27 @@ export async function startRecording(
       show(admins[i]!, s, true);
       ctx.restore();
     });
-  };
-  /** À esquerda das câmeras, sem cobri-las. */
-  const captionWidth = ({ admins, shared }: ReturnType<typeof cast>) => {
-    const free = (shared ? RECORD_WIDTH - admins.length * (RECORD_FACE + RECORD_GAP) : RECORD_WIDTH) - CAPTION.margin * 2;
-    return Math.max(480, Math.min(CAPTION.maxWidth, free));
-  };
-  const paint = (list: RecordedCaption[]) => {
-    const who = cast();
-    ctx = whole;
-    ctx.fillStyle = "#0b0f14";
-    ctx.fillRect(0, 0, RECORD_WIDTH, RECORD_HEIGHT);
-    const screen = watcher.get(who.shared);
-    if (screen) draw(ctx, screen, 0, 0, RECORD_WIDTH, RECORD_HEIGHT, "whole");
-    paintAdmins(who);
-    paintCaptions(list, captionWidth(who));
+    // À esquerda das câmeras, sem cobri-las.
+    const free = shared ? canvas.width - admins.length * (RECORD_FACE + RECORD_GAP) - CAPTION.margin * 2 : canvas.width - CAPTION.margin * 2;
+    paintCaptions(list, Math.max(480, Math.min(CAPTION.maxWidth, free)));
   };
 
   // Relógio num Worker: o da página quase para quando o professor vai para outra janela.
-  let clock: Worker;
+  const clockUrl = URL.createObjectURL(new Blob([`setInterval(() => postMessage(0), ${1000 / FPS})`], { type: "text/javascript" }));
+  const clock = new Worker(clockUrl);
   let ticks = 0;
-  let picture: MediaStreamTrack;
-  let feed: MediaStreamTrack | null = null;
   sync();
-  // Sem "salvar como" o vídeo é 1080p e fica na memória: o caminho simples dá conta.
-  if (pick && Generator && Processor) {
-    const generator = new Generator({ kind: "video" });
-    picture = generator;
-    clock = new Worker(new URL("./recordWorker.ts", import.meta.url));
-    const send = (m: ToRecordWorker, transfer: Transferable[] = []) => clock.postMessage(m, transfer);
-    // Só desenhos parados, refeitos quando mudam: vídeo aqui seguraria a página uns 30 ms por quadro.
-    const desk = Object.assign(document.createElement("canvas"), { width: canvas.width, height: canvas.height });
-    const top = desk.getContext("2d", { willReadFrequently: true })!;
-    top.scale(zoom, zoom);
-    top.imageSmoothingQuality = "high";
-    const place = (slot: "admins" | "captions", x: number, y: number, right: number, bottom: number) => {
-      const even = (v: number) => Math.max(0, Math.floor((v * zoom) / 2) * 2);
-      const box = { x: even(x), y: even(y), w: 0, h: 0 };
-      box.w = Math.min(desk.width, even(right) + 2) - box.x;
-      box.h = Math.min(desk.height, even(bottom) + 2) - box.y;
-      if (box.w <= 0 || box.h <= 0) return send({ kind: "sticker", slot });
-      const { data } = top.getImageData(box.x, box.y, box.w, box.h);
-      send({ kind: "sticker", slot, box, data: data.buffer as ArrayBuffer }, [data.buffer]);
-    };
-    let [adminsKey, captionsKey, camerasKey] = ["", "", ""];
-    let seen = new Set<string>();
-    const decorate = () => {
-      const who = cast();
-      const slots = recordLayout(true, who.admins.length);
-      const cameras = who.admins.flatMap((p, i) => {
-        const track = videoTrack(p, Track.Source.Camera);
-        const media = p === room.localParticipant ? track && mine : track?.mediaStreamTrack;
-        const s = slots[i]!;
-        const side = Math.round((s.width * zoom) / 2) * 2;
-        return media?.readyState === "live" ? [{ id: media.id, media, x: Math.round((s.x * zoom) / 2) * 2, y: Math.round((s.y * zoom) / 2) * 2, side }] : [];
-      });
-      const now = JSON.stringify(cameras);
-      if (now !== camerasKey) {
-        camerasKey = now;
-        const list = cameras.map(({ media, ...c }) => ({ ...c, ...(seen.has(c.id) ? {} : { readable: new Processor({ track: media }).readable }) }));
-        seen = new Set(cameras.map((c) => c.id));
-        send({ kind: "cameras", list }, list.flatMap((c) => c.readable ?? []));
-      }
-      ctx = top;
-      const people = JSON.stringify(who.admins.map((p) => [p.identity, p.name, photoUrl(p.identity)?.length, Boolean(faceOf(p))]));
-      if (people !== adminsKey) {
-        adminsKey = people;
-        const [left, edge] = [slots.at(-1)!.x - 6, slots[0]!.y - 6];
-        ctx.clearRect(0, 0, RECORD_WIDTH, RECORD_HEIGHT);
-        paintAdmins(who, true);
-        place("admins", left, edge, RECORD_WIDTH, RECORD_HEIGHT);
-      }
-      const list = captions();
-      const width = captionWidth(who);
-      // A foto do convidado pode terminar de abrir um instante depois do texto.
-      const text = JSON.stringify([width, list.map((c) => [c.id, Boolean(photoOf(c))])]);
-      if (text === captionsKey) return;
-      captionsKey = text;
-      ctx.clearRect(0, 0, RECORD_WIDTH, RECORD_HEIGHT);
-      const highest = paintCaptions(list, width);
-      if (list.length) place("captions", CAPTION.margin, highest, CAPTION.margin + width, RECORD_HEIGHT - CAPTION.margin);
-      else send({ kind: "sticker", slot: "captions" });
-    };
-    let fed: MediaStreamTrack | null = null;
-    clock.onmessage = ({ data }: MessageEvent<FromRecordWorker>) => {
-      const media = cast().shared?.mediaStreamTrack ?? null;
-      if (media !== fed) {
-        fed = media;
-        feed?.stop();
-        feed = media?.clone() ?? null;
-        const readable = feed && new Processor({ track: feed }).readable;
-        send({ kind: "screen", readable }, readable ? [readable] : []);
-      }
-      const changed = data.direct !== direct;
-      direct = data.direct;
-      if (ticks++ % FPS === 0 || changed) sync();
-      if (direct) return decorate();
-      paint(captions());
-    };
-    clock.onerror = onError;
-    const painted = new Processor({ track: canvas.captureStream().getVideoTracks()[0]! }).readable;
-    send({ kind: "start", painted, writable: generator.writable, width: canvas.width, height: canvas.height, fps: FPS }, [painted, generator.writable]);
-  } else {
-    const url = URL.createObjectURL(new Blob([`setInterval(() => postMessage(0), ${1000 / FPS})`], { type: "text/javascript" }));
-    clock = new Worker(url);
-    URL.revokeObjectURL(url);
-    clock.onmessage = () => {
-      if (ticks++ % FPS === 0) sync();
-      paint(captions());
-    };
-    // Sem teto aqui: o relógio já dita 30 por segundo, e dois limites juntos perdem quadros.
-    picture = canvas.captureStream().getVideoTracks()[0]!;
-  }
+  clock.onmessage = () => {
+    if (ticks++ % FPS === 0) sync();
+    paint(captions());
+  };
 
-  const output = new MediaStream([picture, ...mix.stream.getAudioTracks()]);
+  // Sem teto aqui: o relógio já dita 30 por segundo, e dois limites juntos perdem quadros.
+  const output = new MediaStream([...canvas.captureStream().getVideoTracks(), ...mix.stream.getAudioTracks()]);
   // O MP4 só solta pedaços a cada quadro-chave: sem o intervalo, tudo ficaria na memória até o fim.
   const options: MediaRecorderOptions & { videoKeyFrameIntervalDuration: number } = {
     mimeType: mime,
-    videoBitsPerSecond: large ? LARGE_BITRATE : pick ? VIDEO_BITRATE : MEMORY_BITRATE,
+    videoBitsPerSecond: pick ? VIDEO_BITRATE : MEMORY_BITRATE,
     audioBitsPerSecond: 192_000,
     videoKeyFrameIntervalDuration: 2000,
   };
@@ -635,7 +512,7 @@ export async function startRecording(
         if (recorder.state !== "inactive") recorder.stop();
         await ended;
         clock.terminate();
-        feed?.stop();
+        URL.revokeObjectURL(clockUrl);
         watcher.close();
         self.srcObject = null;
         mine?.stop();
