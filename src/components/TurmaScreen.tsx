@@ -13,7 +13,7 @@ import { captionText, useTurma, type TurmaMessage, type TurmaPerson } from "@/li
 import { canRecord } from "@/lib/client/turmaMedia";
 import { FileBody, useFileTray } from "@/components/ChatFiles";
 import { CHAT_MAX_CHARS, FILE_MAX_BYTES } from "@/lib/shared/constants";
-import { captionsAt } from "@/lib/shared/turma";
+import { callsAdmin, captionsAt, withoutCall } from "@/lib/shared/turma";
 import { frameLines, isPortrait } from "@/lib/shared/video";
 
 /** Largura do palco: o que couber na altura. Celular deitado: a altura inteira. */
@@ -249,6 +249,7 @@ function Chat({
   className,
   messages,
   focus,
+  admin,
   locked,
   onSend,
   onSendFile,
@@ -260,10 +261,12 @@ function Chat({
   messages: TurmaMessage[];
   /** Abre com o cursor no campo. */
   focus: boolean;
+  /** Sou o admin: escrevo para todos. O convidado marca @admin para eu receber. */
+  admin: boolean;
   /** O admin travou: dá para ler, não para escrever. */
   locked: boolean;
   onSend: (text: string) => boolean;
-  onSendFile: (file: File) => void;
+  onSendFile: (file: File, toAdmin: boolean) => void;
   onNotice: (text: string) => void;
 }) {
   const [draft, setDraft] = useState("");
@@ -301,7 +304,11 @@ function Chat({
       >
         {messages.length === 0 && (
           <li className="m-auto text-white/70 deitado:text-xs">
-            {locked ? "Nenhuma mensagem ainda." : "Todos da reunião recebem as mensagens e os arquivos (📎 ou Ctrl+V). Nada fica guardado."}
+            {locked
+              ? "Nenhuma mensagem ainda."
+              : admin
+                ? "O que você escreve vai para todos. Dos convidados, chega aqui só o que vier com @admin. Nada fica guardado."
+                : "Para o admin ler, toque em @admin e escreva. Sem @admin, só os outros convidados leem. Nada fica guardado."}
           </li>
         )}
         {messages.map((m) => (
@@ -309,6 +316,11 @@ function Chat({
             {m.professor && <AdminTag />}
             <strong className={m.mine ? "text-sky-300" : ""}>{m.from}:</strong>{" "}
             {m.file ? <FileBody name={m.text} file={m.file} mine={m.mine} /> : <span className="whitespace-pre-wrap">{m.text}</span>}
+            {m.guestsOnly && (
+              <span data-turma-guests-only className="block text-xs text-white/70">
+                Só os convidados recebem. Para o admin ler, use @admin.
+              </span>
+            )}
           </li>
         ))}
       </ul>
@@ -324,8 +336,10 @@ function Chat({
         onSubmit={(e) => {
           e.preventDefault();
           atEnd.current = true;
-          for (const file of take()) onSendFile(file);
-          if (onSend(draft)) setDraft("");
+          const files = take();
+          for (const file of files) onSendFile(file, callsAdmin(draft));
+          // Arquivo só com a marca, sem texto: não há mensagem para mandar.
+          if ((files.length > 0 && !withoutCall(draft)) || onSend(draft)) setDraft("");
         }}
       >
         <input
@@ -334,30 +348,46 @@ function Chat({
           multiple
           data-chat-file
           className="sr-only"
-          aria-label="Escolher arquivos para enviar a todos"
+          aria-label="Escolher arquivos"
           onChange={(e) => {
             const chosen = Array.from(e.target.files ?? []);
             e.target.value = "";
             atEnd.current = true;
-            for (const file of chosen) onSendFile(file);
+            for (const file of chosen) onSendFile(file, callsAdmin(draft));
           }}
         />
         <button
           type="button"
           onClick={() => picker.current?.click()}
-          title={`Enviar arquivo a todos (até ${Math.round(FILE_MAX_BYTES / 1024 / 1024)} MB)`}
-          aria-label="Enviar arquivo a todos"
+          title={`Enviar arquivo ${admin ? "a todos" : "(marque @admin para ele receber)"}, até ${Math.round(FILE_MAX_BYTES / 1024 / 1024)} MB`}
+          aria-label="Enviar arquivo"
           className="w-10 shrink-0 rounded-lg border border-white/20 text-lg transition hover:bg-white/10"
         >
           📎
         </button>
+        {!admin && (
+          <button
+            type="button"
+            aria-pressed={callsAdmin(draft)}
+            title="Marcar o admin, para ele receber"
+            onClick={() => {
+              setDraft(callsAdmin(draft) ? withoutCall(draft) : `@admin ${draft}`);
+              field.current?.focus();
+            }}
+            className={`shrink-0 rounded-lg border px-2 text-sm font-semibold transition ${
+              callsAdmin(draft) ? "border-sky-300 bg-sky-300/20 text-sky-300" : "border-white/20 hover:bg-white/10"
+            }`}
+          >
+            @admin
+          </button>
+        )}
         <input
           ref={field}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           maxLength={CHAT_MAX_CHARS}
-          aria-label="Mensagem para todos"
-          placeholder="Escreva para todos"
+          aria-label="Sua mensagem"
+          placeholder={admin ? "Escreva para todos" : "@admin + mensagem"}
           className="min-w-0 flex-1 rounded-lg border border-white/20 bg-black/40 px-3 py-2 text-sm outline-none placeholder:text-white/60 focus:border-[color:var(--color-brand)]"
         />
         <button
@@ -602,7 +632,7 @@ export function TurmaScreen({
   // Quem apresenta lê ao lado da tela; os outros, por cima do rodapé, sem cobrir a webcam.
   const side = showChat && Boolean(me?.screen);
   const webcams = presenter?.screen ? professors.filter((p) => p.camera).length : 0;
-  // O admin vê o que todos escrevem; o convidado, só o admin: conversa alheia distrai.
+  // O admin vê o que chega marcado com @admin; o convidado, só o admin: conversa alheia distrai.
   const captioned = useMemo(
     () => turma.messages.filter((m) => !m.mine && m.at > closedAt && (professor || m.professor)),
     [turma.messages, closedAt, professor],
@@ -627,6 +657,7 @@ export function TurmaScreen({
         }
         messages={turma.messages}
         focus={replying}
+        admin={professor}
         locked={chatLocked && !professor}
         onSend={turma.sendMessage}
         onSendFile={turma.sendFile}
@@ -700,7 +731,7 @@ export function TurmaScreen({
               Gravando no seu computador <RecordingClock since={recordingSince} />
             </>
           ) : (
-            "Esta reunião está sendo gravada pelo admin. Sua voz entra. Se você escrever, entram também a mensagem, seu nome e sua câmera em miniatura."
+            "Esta reunião está sendo gravada pelo admin. Sua voz entra. Se você escrever ao @admin, entram também a mensagem, seu nome e sua câmera em miniatura."
           )}
         </p>
       )}

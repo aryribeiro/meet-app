@@ -33,7 +33,7 @@ const boxes = (page) =>
     return {
       stage: r("[data-turma-screen]") ?? r("[data-professor]"),
       chat: r("[data-turma-chat]"),
-      field: r('[aria-label="Mensagem para todos"]'),
+      field: r('[aria-label="Sua mensagem"]'),
       webcam: r("[data-turma-webcam] [data-turma-tile]"),
       place: chat?.getAttribute("data-turma-chat"),
       vw: innerWidth,
@@ -63,7 +63,7 @@ async function footer(page, label) {
   if (m.webcam) check(`${label}: não cobre a webcam`, apart(m.chat, m.webcam), JSON.stringify(m));
 }
 const say = async (page, text) => {
-  await page.getByLabel("Mensagem para todos").fill(text);
+  await page.getByLabel("Sua mensagem").fill(text);
   await page.keyboard.press("Enter");
 };
 const reads = (page, text) => page.locator("[data-turma-msg]", { hasText: text }).waitFor({ timeout: 8000 }).then(() => true, () => false);
@@ -80,7 +80,7 @@ try {
   await footer(cel, "celular deitado");
   await footer(admin, "admin");
   await say(ana, "Boa noite! O som está ótimo.");
-  await say(cel, "Vai ficar gravado?");
+  await say(cel, "@admin Vai ficar gravado?");
   await say(admin, "Vai sim, mando o link depois.");
   check("todos leem todos", (await reads(admin, "Vai ficar gravado?")) && (await reads(ana, "mando o link")) && (await reads(cel, "Boa noite!")));
   await photo(ana, "camera");
@@ -90,7 +90,7 @@ try {
   await ana.waitForTimeout(600);
   const f = await boxes(ana);
   check("em tela cheia continua no rodapé", inside(f.chat, f.stage) && f.chat.b > f.vh * 0.8, JSON.stringify(f));
-  await say(ana, "Escrevendo em tela cheia");
+  await say(ana, "@admin Escrevendo em tela cheia");
   check("dá para escrever sem sair da tela cheia", (await reads(admin, "Escrevendo em tela cheia")) && (await ana.locator("[data-turma-full]").count()) === 1);
   await ana.mouse.move(400, 200);
   await close(ana);

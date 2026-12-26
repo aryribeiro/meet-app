@@ -15,8 +15,8 @@ const MAX_AT_ONCE = 2;
  * Manda no ritmo que sobra do servidor: ele repete o arquivo para cada pessoa, e sem freio
  * a imagem de todos travaria durante o envio.
  */
-export async function sendTurmaFile(room: Room, seal: string, file: File, name: string, onProgress: (sent: number) => void): Promise<void> {
-  const writer = await room.localParticipant.streamBytes({ topic: FILE_TOPIC, name, totalSize: file.size, attributes: { selo: seal } });
+export async function sendTurmaFile(room: Room, seal: string, file: File, name: string, toAdmin: boolean, onProgress: (sent: number) => void): Promise<void> {
+  const writer = await room.localParticipant.streamBytes({ topic: FILE_TOPIC, name, totalSize: file.size, attributes: { selo: seal, ...(toAdmin ? { admin: "1" } : {}) } });
   try {
     const start = performance.now();
     for (let at = 0; at < file.size; at += PIECE) {
@@ -45,8 +45,8 @@ export interface IncomingFile {
 export function receiveTurmaFiles(
   room: Room,
   seal: () => string,
-  /** Esta pessoa pode mandar agora? */
-  allowed: (identity: string) => boolean,
+  /** Esta pessoa pode mandar agora, e para mim? */
+  allowed: (identity: string, toAdmin: boolean) => boolean,
   on: { start(f: IncomingFile): void; progress(id: string, bytes: number): void; end(id: string, blob: Blob | null): void },
 ): void {
   const active = new Map<string, number>();
@@ -56,7 +56,7 @@ export function receiveTurmaFiles(
       const size = reader.info.size ?? 0;
       const ok = checkFile(reader.info.name, size);
       const busy = active.get(identity) ?? 0;
-      if (!ok.ok || !allowed(identity) || busy >= MAX_AT_ONCE || reader.info.attributes?.["selo"] !== seal()) {
+      if (!ok.ok || !allowed(identity, reader.info.attributes?.["admin"] === "1") || busy >= MAX_AT_ONCE || reader.info.attributes?.["selo"] !== seal()) {
         // Lido e jogado fora: parado, ele se acumularia na memória.
         for await (const part of reader) void part;
         return;

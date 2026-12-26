@@ -23,7 +23,7 @@ async function enter(name, hash, prepare) {
   await page.getByRole("button", { name: "Mostrar mensagens" }).click();
   return page;
 }
-const field = (page) => page.getByLabel("Mensagem para todos");
+const field = (page) => page.getByLabel("Sua mensagem");
 const say = async (page, text) => {
   await field(page).fill(text);
   await page.keyboard.press("Enter");
@@ -36,9 +36,9 @@ const force = (page, text) =>
     const me = window.__turmaQA.room().localParticipant;
     const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`meet-app:selo:${key}`));
     const selo = Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, "0")).join("");
-    await me.publishData(new TextEncoder().encode(JSON.stringify({ id: crypto.randomUUID().slice(0, 8), text, at: Date.now(), selo })), { reliable: true, topic: "chat" });
+    await me.publishData(new TextEncoder().encode(JSON.stringify({ id: crypto.randomUUID().slice(0, 8), text: `@admin ${text}`, at: Date.now(), selo })), { reliable: true, topic: "chat" });
     const bytes = new TextEncoder().encode("conteudo");
-    const w = await me.streamBytes({ topic: "arquivo", name: `${text}.txt`, totalSize: bytes.length, attributes: { selo } });
+    const w = await me.streamBytes({ topic: "arquivo", name: `${text}.txt`, totalSize: bytes.length, attributes: { selo, admin: "1" } });
     await w.write(bytes);
     await w.close();
   }, [key, text]);
@@ -65,7 +65,7 @@ try {
   await issued;
   await admin.getByRole("button", { name: "Travar chat" }).click();
   check("convidado lê que o chat está travado", await seen(ana.locator("[data-turma-chat-locked]")));
-  check("e fica sem o campo", (await field(ana).count()) === 0 && (await ana.getByRole("button", { name: "Enviar arquivo a todos" }).count()) === 0);
+  check("e fica sem o campo", (await field(ana).count()) === 0 && (await ana.getByRole("button", { name: "Enviar arquivo" }).count()) === 0);
   if (process.env.FOTO) await Promise.all([ana, admin].map((p, i) => p.screenshot({ path: `${process.env.FOTO}-trava-${i}.png` })));
   await say(admin, "Já abro para perguntas.");
   check("o admin continua escrevendo, e todos leem", await reads(ana, "Já abro para perguntas."));
@@ -90,7 +90,7 @@ try {
 
   await admin.getByRole("button", { name: "Liberar chat" }).click();
   check("liberou: o campo volta", await seen(field(ana)));
-  await say(ana, "Obrigada!");
+  await say(ana, "@admin Obrigada!");
   check("e a mensagem chega", (await reads(admin, "Obrigada!")) && (await reads(late, "Obrigada!")));
   check("a que foi barrada não aparece depois", (await admin.locator("[data-turma-msg]", { hasText: "forcada-travada" }).count()) === 0);
 } catch (err) {

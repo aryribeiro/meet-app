@@ -1,6 +1,6 @@
 // Regras puras do modo turma: nome mostrado e tamanho declarado no JPEG.
 import { check, summary } from "./_helpers.mjs";
-import { captionsAt, jpegSize, recordLayout, shelf, shownName, turmaSeal, wrapLines } from "../src/lib/shared/turma.ts";
+import { callsAdmin, captionsAt, jpegSize, recordLayout, shelf, shownName, turmaSeal, withoutCall, wrapLines } from "../src/lib/shared/turma.ts";
 
 const name = (raw, admin, want) => check(`${admin ? "admin" : "convidado"} "${raw}" aparece como "${want}"`, shownName(raw, admin) === want, shownName(raw, admin));
 name("Ary", true, "Ary");
@@ -66,6 +66,12 @@ check("legenda: quebra entre palavras", wrap("bom dia a todos") === "bom dia a|t
 check("legenda: palavra sem espaço é partida", wrap("abcdefghijklmno") === "abcdefghij|klmno", wrap("abcdefghijklmno"));
 check("legenda: passou de 3 linhas, corta com reticências", wrap("um dois tres quatro cinco seis sete oito") === "um dois|tres|quatro…", wrap("um dois tres quatro cinco seis sete oito"));
 check("legenda: emoji não é partido e texto vazio não trava", wrapLines("😀😀😀", (s) => s.length <= 3, 3).join("|") === "😀|😀|😀" && wrap("") === "");
+
+const marks = ["@admin oi", "@Admin, oi", "@ admin oi", "oi @ADMIN", "(@admin) oi", "@admin"];
+const plain = ["oi", "admin oi", "@administrador oi", "@admin2 oi", "@adminácia", "ary@admin.com", "@@admin oi"];
+check("@admin: reconhece a marca, com maiúscula, espaço ou no meio", marks.every(callsAdmin), marks.filter((t) => !callsAdmin(t)).join(" | "));
+check("@admin: não confunde com palavra parecida nem e-mail", !plain.some(callsAdmin), plain.filter(callsAdmin).join(" | "));
+check("@admin: a legenda sai sem a marca do começo", withoutCall("@admin, tudo bem?") === "tudo bem?" && withoutCall("fala @admin") === "fala @admin" && withoutCall(" @admin ") === "");
 
 const seals = await Promise.all(["a".repeat(64), "a".repeat(64), "b".repeat(64)].map(turmaSeal));
 check("selo: igual para a mesma chave, outro para outra, e não revela a chave", seals[0] === seals[1] && seals[0] !== seals[2] && !seals[0].includes("aaaa"));

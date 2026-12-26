@@ -78,8 +78,8 @@ try {
 
   const pdf = randomBytes(300 * 1024);
   await paste(ana, "apostila final.pdf", "application/pdf", pdf);
-  await ana.getByLabel("Mensagem para todos").fill("Segue a apostila");
-  await ana.getByLabel("Mensagem para todos").press("Enter");
+  await ana.getByLabel("Sua mensagem").fill("@admin Segue a apostila");
+  await ana.getByLabel("Sua mensagem").press("Enter");
   check("convidada cola um PDF e ele chega idêntico ao admin", (await arrives(admin, "apostila final.pdf")) && sha(await bytesOf(admin, "apostila final.pdf")) === sha(pdf));
   check("a mensagem escrita junto também vai", await admin.locator("[data-turma-msg]", { hasText: "Segue a apostila" }).waitFor({ timeout: 5000 }).then(() => true, () => false));
 
@@ -89,10 +89,10 @@ try {
   await paste(ana, "image.png", "image/png", Buffer.from("x"), "texto copiado do Word");
   check("texto do Word não vira imagem", (await waiting(ana).count()) === 0);
   await ana.evaluate(() => navigator.clipboard.writeText("só texto"));
-  await ana.getByLabel("Mensagem para todos").click();
+  await ana.getByLabel("Sua mensagem").click();
   await ana.keyboard.press("Control+V");
-  check("Ctrl+V de texto continua normal", (await ana.getByLabel("Mensagem para todos").inputValue()) === "só texto");
-  await ana.getByLabel("Mensagem para todos").fill("");
+  check("Ctrl+V de texto continua normal", (await ana.getByLabel("Sua mensagem").inputValue()) === "só texto");
+  await ana.getByLabel("Sua mensagem").fill("");
   await paste(ana, "programa.exe", "application/octet-stream", Buffer.from("x"));
   check("programa é recusado com aviso", (await waiting(ana).count()) === 0 && (await ana.getByText("programa.exe: Esse tipo de arquivo não é aceito").count()) === 1);
 
@@ -101,7 +101,7 @@ try {
   await ana.evaluate(async (selo) => {
     const me = window.__turmaQA.room().localParticipant;
     const send = async (name, totalSize, real) => {
-      const w = await me.streamBytes({ topic: "arquivo", name, totalSize, attributes: { selo } });
+      const w = await me.streamBytes({ topic: "arquivo", name, totalSize, attributes: { selo, admin: "1" } });
       await w.write(new Uint8Array(real));
       await w.close();
     };
@@ -124,11 +124,11 @@ try {
     };
     const manager = room.engine.e2eeManager;
     room.engine.e2eeManager = undefined;
-    await send("sem-cifra.zip");
-    await me.publishData(new TextEncoder().encode(JSON.stringify({ id: "x1", text: "mensagem sem cifra", at: 1 })), { reliable: true, topic: "chat" });
+    await send("sem-cifra.zip", undefined, { admin: "1" });
+    await me.publishData(new TextEncoder().encode(JSON.stringify({ id: "x1", text: "@admin mensagem sem cifra", at: 1 })), { reliable: true, topic: "chat" });
     room.engine.e2eeManager = manager;
-    await send("gemeo-1.zip", "repetido", { selo });
-    await send("gemeo-2.zip", "repetido", { selo });
+    await send("gemeo-1.zip", "repetido", { selo, admin: "1" });
+    await send("gemeo-2.zip", "repetido", { selo, admin: "1" });
   }, seal);
   const twins = (await arrives(admin, "gemeo-2.zip")) && (await link(admin, "gemeo-1.zip").count()) === 1;
   check("arquivo e mensagem sem cifra são ignorados", (await admin.getByText(/sem-cifra|sem cifra/).count()) === 0);

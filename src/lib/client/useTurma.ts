@@ -39,10 +39,12 @@ import {
   TURMA_STUDENT,
   TURMA_TEACHER,
   TURMA_THUMB,
+  callsAdmin,
   captionsAt,
   shelf,
   shownName,
   turmaSeal,
+  withoutCall,
 } from "@/lib/shared/turma";
 
 export interface TurmaPerson {
@@ -73,6 +75,8 @@ export interface TurmaMessage {
   /** Em mensagem de arquivo, o nome dele. */
   text: string;
   at: number;
+  /** Escrita por mim, convidado, sem marcar o admin: ele não recebe. */
+  guestsOnly?: boolean;
   file?: FileTransfer;
 }
 
@@ -113,8 +117,8 @@ function person(p: Participant, room: Room): TurmaPerson {
   };
 }
 
-/** O que a legenda diz: o texto, ou o nome do arquivo. */
-export const captionText = (m: TurmaMessage) => (m.file ? `📎 ${m.text}` : m.text);
+/** O que a legenda diz: o texto sem a marca, ou o nome do arquivo. */
+export const captionText = (m: TurmaMessage) => (m.file ? `📎 ${m.text}` : withoutCall(m.text) || m.text);
 
 const trimmed = (list: TurmaMessage[]) => list.slice(-CHAT_KEEP);
 
@@ -213,7 +217,13 @@ export function useTurma(opts: TurmaOptions) {
     });
     // Travado, mensagem e arquivo de convidado não entram na tela de ninguém, venham de onde vierem.
     const mayWrite = (who: Participant | undefined) => !chatLockedRef.current || Boolean(who && isProfessor(who));
-    receiveTurmaFiles(room, () => sealRef.current, (id) => mayWrite(room.remoteParticipants.get(id)), {
+    // O admin só recebe de convidado o que veio marcado com @admin.
+    const forMe = (who: Participant | undefined, toAdmin: boolean) => !professor || toAdmin || Boolean(who && isProfessor(who));
+    const accepts = (id: string, toAdmin: boolean) => {
+      const who = room.remoteParticipants.get(id);
+      return mayWrite(who) && forMe(who, toAdmin);
+    };
+    receiveTurmaFiles(room, () => sealRef.current, accepts, {
       start: ({ id, from, name, size }) => {
         const who = room.remoteParticipants.get(from);
         const admin = Boolean(who && isProfessor(who));
@@ -283,7 +293,7 @@ export function useTurma(opts: TurmaOptions) {
           if (topic === PHOTO_TOPIC && isProfessor(from)) return portrait(from.identity);
           if (topic !== CHAT_TOPIC || !mayWrite(from)) return;
           const msg = parseChatPayload(raw);
-          if (!msg) return;
+          if (!msg || !forMe(from, callsAdmin(msg.text))) return;
           const item = { id: `${from.identity}:${msg.id}`, who: from.identity, from: shownName(from.name ?? "", isProfessor(from)), professor: isProfessor(from), mine: false, text: msg.text, at: Date.now() };
           setMessages((prev) => trimmed([...prev, item]));
         } catch {
@@ -418,16 +428,20 @@ export function useTurma(opts: TurmaOptions) {
     const room = roomRef.current;
     const text = sanitizeChatText(raw);
     if (!room || !text) return false;
+    if (!professor && !withoutCall(text)) {
+      setNotice("Escreva a mensagem depois de @admin.");
+      return false;
+    }
     const msg = { id: newChatId(), text, at: Date.now() };
     void room.localParticipant
       .publishData(new TextEncoder().encode(JSON.stringify({ ...msg, selo: sealRef.current })), { reliable: true, topic: CHAT_TOPIC })
       .catch(() => setNotice("A mensagem não foi enviada. Tente de novo."));
-    setMessages((prev) => trimmed([...prev, { ...msg, who: room.localParticipant.identity, from: "Você", professor: false, mine: true }]));
+    setMessages((prev) => trimmed([...prev, { ...msg, who: room.localParticipant.identity, from: "Você", professor: false, mine: true, guestsOnly: !professor && !callsAdmin(text) }]));
     return true;
-  }, []);
+  }, [professor]);
 
   const sendFile = useCallback(
-    (file: File): void => {
+    (file: File, toAdmin: boolean): void => {
       const room = roomRef.current;
       const r = checkFile(file.name, file.size);
       if (!r.ok) return setNotice(`${file.name}: ${r.reason}`);
@@ -441,12 +455,13 @@ export function useTurma(opts: TurmaOptions) {
         mine: true,
         text: r.name,
         at: Date.now(),
+        guestsOnly: !professor && !toAdmin,
         file: { size: file.size, bytes: 0, status: "sending" },
       };
       setMessages((prev) => trimmed([...prev, item]));
       sending.current = sending.current.then(async () => {
         try {
-          await sendTurmaFile(room, sealRef.current, file, r.name, (bytes) => patchFile(id, { bytes }));
+          await sendTurmaFile(room, sealRef.current, file, r.name, toAdmin, (bytes) => patchFile(id, { bytes }));
           patchFile(id, { status: "done" });
         } catch {
           patchFile(id, { status: "failed" });
@@ -454,7 +469,7 @@ export function useTurma(opts: TurmaOptions) {
         }
       });
     },
-    [patchFile],
+    [patchFile, professor],
   );
 
   const stopRecording = useCallback(async () => {

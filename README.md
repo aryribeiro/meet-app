@@ -93,7 +93,9 @@ Este é um web app de uso pessoal: o código é aberto para quem quiser implanta
   vira é a pessoa.
 - **Mensagens por cima do palco**: painel translúcido no rodapé, também em tela cheia, sem encolher
   a imagem nem cobrir a webcam. Para quem apresenta, vira coluna à direita. No celular em pé, abaixo do palco.
-- **Mensagens como legendas**: com o painel escondido, o que os convidados escrevem passa no rodapé do
+- **@admin**: o admin só recebe dos convidados as mensagens e os arquivos marcados com @admin (há um botão ao
+  lado do campo). Sem a marca, circulam só entre os convidados, e quem escreveu é avisado. O que o admin escreve vai para todos.
+- **Mensagens como legendas**: com o painel escondido, o que os convidados escrevem ao @admin passa no rodapé do
   admin com a câmera e o nome de quem escreveu, e some sozinho (5 a 15 segundos, conforme o tamanho;
   até 3 por vez, as outras esperam). O convidado vê assim só o que o admin escreve. Clicar abre o painel para responder.
 - **Travar o chat**: um botão do admin fecha as mensagens e os arquivos dos convidados, e o mesmo botão
@@ -106,7 +108,7 @@ Este é um web app de uso pessoal: o código é aberto para quem quiser implanta
   manda a foto cifrada ao admin, que recebe um JPG de até 5120 px de largura.
 - **Gravação no computador do admin**: 1080p a 30 quadros por segundo, em MP4, no
   Chrome ou no Edge. No Firefox sai em WebM e com menos quadros; o app avisa antes. Só o admin aparece: a tela apresentada ocupa tudo, com a câmera dele no canto inferior
-  direito; sem apresentação, a câmera ocupa tudo. As vozes de todos entram, e as mensagens (dos convidados e do admin) escritas depois do aviso passam como legenda, com nome e câmera em miniatura; fora isso, a imagem dos convidados não entra. Vai direto para o arquivo escolhido e é consolidada a cada 5 minutos; continua com o
+  direito; sem apresentação, a câmera ocupa tudo. As vozes de todos entram, e as mensagens (dos convidados ao @admin e do admin) escritas depois do aviso passam como legenda, com nome e câmera em miniatura; fora isso, a imagem dos convidados não entra. Vai direto para o arquivo escolhido e é consolidada a cada 5 minutos; continua com o
   admin em outra janela. Até 3,7 GB por hora. Todos veem o aviso. Nada vai para servidor.
 - **Capacidade medida** (`infra/oracle/carga-turma.sh`): na máquina gratuita pequena, 8 convidados
   e 2 admins com perda de 0,01%. O limite é a internet dela (50 Mbps); o servidor recusa a
@@ -246,6 +248,7 @@ primeiro deploy: até lá, quem chegar antes consegue entrar no painel.
 | `node scripts/e2e-turma-arquivos.mjs` | **Arquivos no grupo**: 19 checks — Ctrl+V de verdade, bytes iguais, recusas, imagem fluindo durante o envio |
 | `node scripts/e2e-turma-chat.mjs` | **Mensagens por cima do palco**: 15 checks — posição medida em computador, celular e tela cheia |
 | `node scripts/e2e-turma-legendas.mjs` | **Mensagens como legendas**: 19 checks — quem vê, por quanto tempo, onde ficam, e se saem no vídeo gravado (confere os quadros com o ffmpeg) |
+| `node scripts/e2e-turma-marca.mjs` | **Marcar @admin**: 12 checks — o que chega e o que não chega ao admin, botão, arquivo, celular |
 | `node scripts/e2e-turma-trava.mjs` | **Travar o chat**: 13 checks — mensagem e arquivo forçados por fora da página, quem chega depois, foto do grupo, liberar |
 | `node scripts/turma-lotacao.mjs` | **Turma cheia**: 3 checks — entram 10, a 11ª recebe aviso claro e ninguém cai |
 | `node scripts/e2e-1080.mjs` | **Full HD medido**: computador ↔ computador e computador ↔ celular; com `RELAY=1`, também estreita a internet para 900 kbps e confere a volta para 720p. `CAMERA=x.mjpeg` usa vídeo real |

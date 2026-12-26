@@ -69,6 +69,12 @@ export function shownName(raw: string, admin: boolean): string {
   return plain.replace(/^(?:\W*admin\w*\s*:)+/i, "").replace(/\s*:\s*/g, " ").trim() || "Sem nome";
 }
 
+/** O convidado marcou o admin? Só assim a mensagem chega a ele. Aceita "@Admin" e "@ admin" do teclado do celular. */
+export const callsAdmin = (text: string): boolean => /(?:^|[^\p{L}\p{N}_.@])@ ?admin(?![\p{L}\p{N}_])/iu.test(text);
+
+/** A mensagem sem a marca do começo; vazio = a pessoa só marcou e não escreveu. */
+export const withoutCall = (text: string): string => text.replace(/^\s*@ ?admin(?![\p{L}\p{N}_])[\s:;,.!-]*/iu, "").trim();
+
 /** Tamanho escrito no começo de um JPEG, sem abrir a imagem; null = não é JPEG. */
 export function jpegSize(b: Uint8Array): { width: number; height: number } | null {
   if (b[0] !== 0xff || b[1] !== 0xd8) return null;

@@ -276,12 +276,12 @@ try {
   }, 15000);
   check(`tela firma em 1080p em ${Math.round((Date.now() - t1) / 1000)} s (${screen?.fps} fps, ${screen?.kbps} kbps)`, steady, JSON.stringify(screen));
   await a1.getByRole("button", { name: "Mostrar mensagens" }).click();
-  await a1.getByLabel("Mensagem para todos").fill("Boa tarde, turma!");
+  await a1.getByLabel("Sua mensagem").fill("Boa tarde, turma!");
   await a1.getByRole("button", { name: "Enviar", exact: true }).click();
   await a2.getByRole("button", { name: "Mostrar mensagens" }).click();
   check("mensagem chega com o nome de quem escreveu", await a2.locator("[data-turma-msg]", { hasText: "Aluno 1: Boa tarde, turma!" }).waitFor({ timeout: 8000 }).then(() => true, () => false));
   await prof.getByRole("button", { name: "Mostrar mensagens" }).click();
-  await prof.getByLabel("Mensagem para todos").fill("Bem-vindos!");
+  await prof.getByLabel("Sua mensagem").fill("Bem-vindos!");
   await prof.getByRole("button", { name: "Enviar", exact: true }).click();
   await a1.locator("[data-turma-msg]", { hasText: "Bem-vindos!" }).waitFor({ timeout: 8000 });
   check("só a mensagem da professora tem o selo", (await a1.locator("[data-turma-msg] [data-admin-tag]").count()) === 1 && (await a2.locator("[data-turma-msg] [data-admin-tag]").count()) === 1);

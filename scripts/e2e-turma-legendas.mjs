@@ -34,7 +34,7 @@ const gone = (loc, ms) => loc.first().waitFor({ state: "detached", timeout: ms }
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const say = async (page, text) => {
   if (await button(page, "Mostrar mensagens").count()) await button(page, "Mostrar mensagens").click();
-  await page.getByLabel("Mensagem para todos").fill(text);
+  await page.getByLabel("Sua mensagem").fill(text);
   await page.keyboard.press("Enter");
 };
 const box = (loc) => loc.first().boundingBox();
@@ -45,7 +45,7 @@ try {
   await admin.locator('[data-turma-count="3"]').waitFor({ timeout: 15000 });
 
   console.log("— Quem vê e por quanto tempo —");
-  await say(ana, "Boa noite, professor!");
+  await say(ana, "@admin Boa noite, professor!");
   const first = caption(admin, "Boa noite, professor!");
   check("admin com o chat escondido vê a legenda", await seen(first));
   const t0 = Date.now();
@@ -92,19 +92,19 @@ try {
   await admin.locator("[data-turma-webcam] video").waitFor({ timeout: 15000 });
   await button(admin, "Gravar a reunião no meu computador").click();
   // Enquanto o admin escolhe o arquivo, ninguém foi avisado: isto não pode sair no vídeo.
-  await say(lucas, "Escrevi antes do aviso de gravação, e não sabia que seria gravado.");
+  await say(lucas, "@admin Escrevi antes do aviso de gravação, e não sabia que seria gravado.");
   check("escrita antes do aviso de gravação", (await seen(caption(admin, "Escrevi antes"))) && (await ana.locator("[data-turma-recording]").count()) === 0);
-  check("convidados são avisados de que a mensagem entra", await seen(ana.getByText("Se você escrever, entram também a mensagem")));
+  check("convidados são avisados de que a mensagem entra", await seen(ana.getByText("Se você escrever ao @admin, entram também a mensagem")));
   const start = Date.now();
   await admin.waitForTimeout(2500);
   const at = () => (Date.now() - start) / 1000;
-  await say(lucas, "Esse slide vai ficar disponível depois da aula? Queria mostrar para a minha equipe, que não conseguiu entrar hoje.");
+  await say(lucas, "@admin Esse slide vai ficar disponível depois da aula? Queria mostrar para a minha equipe, que não conseguiu entrar hoje.");
   await seen(caption(admin, "Esse slide"));
   const asked = at();
   await admin.screenshot({ path: join(OUT, "legenda-apresentando.png") });
   check("apresentando, não cobre a webcam", apart(await box(caption(admin, "Esse slide")), await box(admin.locator("[data-turma-webcam] [data-turma-tile]"))));
   await caption(admin, "Esse slide").click();
-  check("clicar abre o chat com o cursor no campo", await admin.getByLabel("Mensagem para todos").evaluate((el) => el === document.activeElement));
+  check("clicar abre o chat com o cursor no campo", await admin.getByLabel("Sua mensagem").evaluate((el) => el === document.activeElement));
   await say(admin, "Vai sim, mando o link.");
   await admin.waitForTimeout(1500);
   const answered = at();
@@ -139,6 +139,7 @@ try {
 
   console.log("— Arquivo —");
   await button(admin, "Esconder mensagens").click();
+  await ana.getByLabel("Sua mensagem").fill("@admin");
   await ana.locator("[data-chat-file]").setInputFiles({ name: "relatorio.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 teste") });
   check("arquivo passa com o nome", await seen(caption(admin, "📎 relatorio.pdf")));
   console.log("  arquivos em", OUT);
