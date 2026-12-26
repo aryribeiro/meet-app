@@ -50,6 +50,8 @@ check("legenda: curta fica 5 s e some", on([msg(1000)], 1000) === "1000" && on([
 check("legenda: longa fica mais, até 15 s", on([msg(0, "a".repeat(100))], 10900) === "0" && on([msg(0, "a".repeat(2000))], 14900) === "0" && on([msg(0, "a".repeat(2000))], 15000) === "");
 const rush = [0, 100, 200, 300, 400].map((t) => msg(t, "a".repeat(100)));
 check("legenda: no máximo 3, e a quarta espera 3 s da primeira", on(rush, 500) === "0,100,200" && on(rush, 3000) === "100,200,300" && on(rush, 3100) === "200,300,400", [500, 3000, 3100].map((t) => on(rush, t)).join(" | "));
+const two = (now) => captionsAt(rush, now, 2).map((c) => c.item.at).join();
+check("legenda ao vivo: duas por vez, e a terceira espera 3 s da primeira", two(500) === "0,100" && two(3000) === "100,200" && two(3100) === "200,300", [500, 3000, 3100].map(two).join(" | "));
 check("legenda: nenhuma se perde numa enxurrada", (() => {
   const many = Array.from({ length: 40 }, (_, i) => msg(i));
   const seen = new Set();

@@ -419,7 +419,7 @@ export function useTurma(opts: TurmaOptions) {
     async (given?: MediaStream) => {
       const me = roomRef.current?.localParticipant;
       if (!me) return;
-      const captured = given ?? (await captureScreen().catch(() => null));
+      const captured = given ?? (await captureScreen({ windowOnly: true }).catch(() => null));
       const video = captured?.getVideoTracks()[0];
       if (!captured || !video) return;
       video.contentHint = "detail";

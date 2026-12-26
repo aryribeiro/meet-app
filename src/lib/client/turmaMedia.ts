@@ -1,6 +1,7 @@
 // Gravação e foto da aula. Tudo é montado no computador do professor e salvo nele:
 // nada disto passa por servidor nosso.
 import { RemoteVideoTrack, Track, type LocalTrack, type Participant, type RemoteTrack, type Room } from "livekit-client";
+import { Mp4Index } from "@/lib/shared/mp4";
 import { frameLines, isPortrait } from "@/lib/shared/video";
 import { RECORD_HEIGHT, RECORD_WIDTH, TURMA_PROFESSOR, jpegSize, recordLayout, wrapLines } from "@/lib/shared/turma";
 
@@ -129,8 +130,9 @@ const FORMATS = [
 
 interface FileHandle {
   createWritable(o?: { keepExistingData?: boolean }): Promise<{
-    write(data: Blob): Promise<void>;
+    write(data: Blob | Uint8Array<ArrayBuffer>): Promise<void>;
     seek(at: number): Promise<void>;
+    truncate(size: number): Promise<void>;
     close(): Promise<void>;
   }>;
 }
@@ -142,7 +144,7 @@ interface Sink {
 }
 
 /** Vai gravando direto no arquivo escolhido: aula longa não enche a memória. */
-async function diskSink(handle: FileHandle, onError: () => void): Promise<Sink> {
+async function diskSink(handle: FileHandle, index: Mp4Index | null, onError: () => void): Promise<Sink> {
   let writer = await handle.createWritable();
   let size = 0;
   let committed = Date.now();
@@ -155,28 +157,53 @@ async function diskSink(handle: FileHandle, onError: () => void): Promise<Sink> 
     });
     return queue;
   };
+  const put = async (at: number, data: Uint8Array) => {
+    await writer.seek(at);
+    await writer.write(data as Uint8Array<ArrayBuffer>);
+  };
+  /** Com o índice no fim, o arquivo tem duração e dá para avançar. */
+  const close = async () => {
+    const ending = index?.finish() ?? null;
+    if (ending) {
+      await put(size, ending.index);
+      await put(ending.at, ending.header);
+    }
+    await writer.close();
+    return ending;
+  };
   return {
     add: (blob) =>
       void step(async () => {
         if (broken) return;
         await writer.write(blob);
         size += blob.size;
+        index?.feed(new Uint8Array(await blob.arrayBuffer()));
         if (Date.now() - committed < COMMIT_MS) return;
         // Fecha e reabre: se o computador desligar, só se perde o que veio depois daqui.
-        await writer.close();
+        const ending = await close();
         writer = await handle.createWritable({ keepExistingData: true });
+        // Volta ao que era antes do índice, para continuar gravando no mesmo lugar.
+        if (ending) await put(ending.at, ending.original);
+        await writer.truncate(size);
         await writer.seek(size);
         committed = Date.now();
       }),
-    finish: () => step(() => writer.close()),
+    finish: () => step(async () => void (await close())),
   };
 }
 
-function memorySink(type: string, name: string): Sink {
+function memorySink(type: string, name: string, index: Mp4Index | null): Sink {
   const parts: Blob[] = [];
   return {
     add: (blob) => void parts.push(blob),
-    finish: async () => download(new Blob(parts, { type }), name),
+    finish: async () => {
+      for (const part of parts) index?.feed(new Uint8Array(await part.arrayBuffer()));
+      const ending = index?.finish();
+      const whole = new Blob(parts, { type });
+      if (!ending) return download(whole, name);
+      const { at, header, index: end } = ending;
+      download(new Blob([whole.slice(0, at), header, whole.slice(at + header.length), end] as BlobPart[], { type }), name);
+    },
   };
 }
 
@@ -203,6 +230,7 @@ export interface RecordedCaption {
   text: string;
 }
 
+/** Aprovado pelo dono assistindo ao vídeo; ao vivo a letra é maior (Captions, em TurmaScreen). */
 const CAPTION = { text: 34, line: 44, name: 28, pad: 18, face: 76, gap: 12, margin: 24, maxWidth: 1300 } as const;
 const FONT = "system-ui, sans-serif";
 
@@ -222,6 +250,7 @@ export async function startRecording(
   const ext = type === "video/mp4" ? ".mp4" : ".webm";
   const name = `reuniao-${stamp()}${ext}`;
   const pick = (window as unknown as { showSaveFilePicker?: SavePicker }).showSaveFilePicker;
+  const index = type === "video/mp4" ? new Mp4Index() : null;
   let sink: Sink;
   if (pick) {
     let handle: FileHandle;
@@ -231,9 +260,9 @@ export async function startRecording(
       if (err instanceof DOMException && err.name === "AbortError") return null;
       throw err;
     }
-    sink = await diskSink(handle, onError);
+    sink = await diskSink(handle, index, onError);
   } else {
-    sink = memorySink(type, name);
+    sink = memorySink(type, name, index);
   }
   await announce();
 

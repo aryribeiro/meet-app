@@ -135,13 +135,13 @@ const captionMs = (text: string) => Math.min(15_000, 5000 + 60 * text.length);
 
 /**
  * Mensagens que estão passando como legenda em `now`, da mais antiga à mais nova. Depende só da
- * lista e da hora: a tela e a gravação mostram o mesmo. Nenhuma é pulada; em enxurrada, esperam.
+ * lista, da hora e de quantas cabem (na tela, com letra maior, menos que na gravação). Nenhuma é pulada; em enxurrada, esperam.
  */
-export function captionsAt<T extends { at: number; text: string }>(list: readonly T[], now: number): Array<{ item: T; start: number; end: number }> {
+export function captionsAt<T extends { at: number; text: string }>(list: readonly T[], now: number, max = CAPTIONS_MAX): Array<{ item: T; start: number; end: number }> {
   const out: Array<{ item: T; start: number; end: number }> = [];
   for (const item of list) {
     let start = Math.max(item.at, out.at(-1)?.start ?? 0);
-    const oldest = out[out.length - CAPTIONS_MAX];
+    const oldest = out[out.length - max];
     if (oldest && oldest.end > start) {
       start = Math.max(start, oldest.start + CAPTION_MIN_MS);
       oldest.end = Math.min(oldest.end, start);

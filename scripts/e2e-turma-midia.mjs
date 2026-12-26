@@ -62,6 +62,10 @@ function inspect(file, label, minSeconds) {
   const loud = Number(/max_volume: (-?[\d.]+) dB/.exec(decoded)?.[1] ?? -99);
   const frozen = [...decoded.matchAll(/freeze_duration: ([\d.]+)/g)].map((m) => Number(m[1]));
   console.log(`  ${label}: ${video?.codec_name}+${sound?.codec_name} ${video?.width}x${video?.height}, ${seconds.toFixed(1)} s, ${fps.toFixed(1)} fps (${moving.toFixed(1)} diferentes), som máx. ${loud} dB, congelou ${JSON.stringify(frozen)}, ${Math.round(readFileSync(file).length / 1024)} KB, duração no arquivo ${info.format?.duration ?? "ausente"}`);
+  // Sem o índice, o player não mostra a duração nem deixa avançar, e o Windows chuta os fps.
+  const quick = JSON.parse(ff("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type,nb_frames,bit_rate:format=duration", "-of", "json", file]).replace(/^ERRO.*/s, "{}"));
+  if (video?.codec_name === "h264")
+    check(`${label}: traz o índice (duração, quadros e taxa do áudio)`, Math.abs(Number(quick.format?.duration) - seconds) < 1 && quick.streams.every((s) => Number(s.nb_frames) > 0 && Number(s.bit_rate) > 0), JSON.stringify(quick));
   check(`${label}: abre em 1080p com som`, video?.height === 1080 && loud > -50);
   check(`${label}: tem a duração certa e não congela`, seconds >= minSeconds && fps >= 27 && moving >= 20 && frozen.length === 0, `${seconds}s ${fps}fps ${moving} diferentes ${frozen}`);
 }
@@ -161,7 +165,17 @@ try {
   };
   await a1.getByRole("button", { name: "Abrir meu microfone" }).click();
   await prof.getByRole("button", { name: "Gravar a reunião no meu computador" }).evaluate((b) => (b.click(), b.click()));
+  const notice = a1.locator("[data-turma-recording-notice]");
   check("alunos são avisados da gravação", await seen(a1.getByText("Esta reunião está sendo gravada")));
+  const noticed = Date.now();
+  const left = notice.waitFor({ state: "detached", timeout: 20000 }).then(() => (Date.now() - noticed) / 1000, () => 99);
+  // Só janela e guia: a tela inteira levaria a barra do Windows para o vídeo.
+  await prof.evaluate(() => {
+    navigator.mediaDevices.getDisplayMedia = async (o) => ((window.__pedido = o), Promise.reject(new DOMException("x", "NotAllowedError")));
+  });
+  await prof.getByRole("button", { name: /^Apresentar/ }).click();
+  const asked = await prof.evaluate(() => window.__pedido);
+  check("ao apresentar, o navegador não oferece a tela inteira", asked?.monitorTypeSurfaces === "exclude" && asked.video.displaySurface === "window", JSON.stringify(asked));
   await prof.evaluate(() => {
     const c = Object.assign(document.createElement("canvas"), { width: 1920, height: 1080 });
     const x = c.getContext("2d");
@@ -181,6 +195,9 @@ try {
   const sending = await prof.evaluate(() => window.__turmaQA.room().localParticipant.getTrackPublication("camera").track.mediaStreamTrack.getSettings().height);
   check("gravar em 1080p não muda a câmera que vai aos convidados", sending === 720, String(sending));
   await a1.waitForTimeout(9000);
+  const gone = await left;
+  check("o aviso sai sozinho em poucos segundos", gone > 5 && gone < 13, `${gone.toFixed(1)} s`);
+  check("e fica só o sinal discreto no topo", (await a1.locator("[data-turma-recording]").count()) === 1);
   // Salvamento parcial: adianta o relógio para vencer o prazo de 5 minutos.
   await prof.evaluate(() => {
     const now = Date.now;

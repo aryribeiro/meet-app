@@ -54,6 +54,11 @@ try {
   check("a câmera na bolinha está viva", await first.locator("video").evaluate((v) => v.videoWidth > 0 && !v.paused));
   const [c, stage] = [await box(first), await box(admin.locator("[data-professor]"))];
   check("fica dentro do palco, no rodapé", c.x >= stage.x && c.y > stage.y + stage.height / 2 && c.y + c.height <= stage.y + stage.height, JSON.stringify([c, stage]));
+  const letter = await first.evaluate((el) => Math.max(...[el, ...el.querySelectorAll("*")].filter((n) => n.textContent.trim()).map((n) => parseFloat(getComputedStyle(n).fontSize))));
+  const face = await box(first.locator("video"));
+  console.log(`  palco ${Math.round(stage.width)}x${Math.round(stage.height)}: letra ${letter.toFixed(1)} px, bolinha ${Math.round(face.height)} px`);
+  check("letra e bolinha grandes, na proporção do palco", letter >= stage.height * 0.044 && face.height >= stage.height * 0.11);
+  await admin.screenshot({ path: join(OUT, "legenda-pc.png") });
   check("outro convidado não é interrompido pela conversa", (await lucas.locator("[data-turma-caption]").count()) === 0);
   await gone(first, 12000);
   const shown = (Date.now() - t0) / 1000;

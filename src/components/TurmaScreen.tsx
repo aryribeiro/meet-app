@@ -234,6 +234,16 @@ function PhotoCountdown({ at }: { at: number }) {
   );
 }
 
+/** Aparece ao começar e sai sozinho; o "gravando" do topo continua. */
+function Brief({ ms, children }: { ms: number; children: ReactNode }) {
+  const [on, setOn] = useState(true);
+  useEffect(() => {
+    const t = setTimeout(() => setOn(false), ms);
+    return () => clearTimeout(t);
+  }, [ms]);
+  return on ? children : null;
+}
+
 function RecordingClock({ since }: { since: number }) {
   const s = Math.max(0, Math.floor((useNow(true, 1000) - since) / 1000));
   const two = (n: number) => String(n).padStart(2, "0");
@@ -423,13 +433,13 @@ function Captions({
   const last = messages.at(-1);
   const [quiet, setQuiet] = useState(true);
   const now = useNow(!quiet, 250);
-  const list = quiet ? [] : captionsAt(messages, now);
+  const list = quiet ? [] : captionsAt(messages, now, 2);
   useEffect(() => setQuiet(false), [last?.id]);
   useEffect(() => {
     if (!quiet && list.length === 0 && (!last || now > last.at + 1000)) setQuiet(true);
   }, [quiet, list.length, last, now]);
   return (
-    <div role="log" aria-label="Mensagens recentes" className={`flex flex-col items-start justify-end gap-1.5 max-sm:[&>*:nth-last-child(n+3)]:hidden ${className}`}>
+    <div role="log" aria-label="Mensagens recentes" className={`flex flex-col items-start justify-end gap-1.5 ${className}`}>
       {list.map(({ item: m, end }) => {
         const camera = people.find((p) => p.id === m.who)?.camera;
         return (
@@ -439,18 +449,18 @@ function Captions({
             data-turma-caption
             title="Abrir as mensagens"
             onClick={onOpen}
-            className="pointer-events-auto flex max-w-full items-start gap-2 rounded-xl bg-black/70 px-3 py-2 text-left text-white ring-1 ring-white/15 backdrop-blur-sm transition-opacity duration-300 motion-reduce:transition-none deitado:py-1 [&_[data-admin-tag]]:text-sky-300"
+            className="pointer-events-auto flex max-w-full items-start gap-[max(8px,2cqh)] rounded-xl bg-black/70 p-[max(6px,2cqh)] text-left text-white ring-1 ring-white/15 backdrop-blur-sm transition-opacity duration-300 motion-reduce:transition-none [&_[data-admin-tag]]:text-sky-300"
             style={{ opacity: end - now < 400 ? 0 : 1 }}
           >
-            <span className="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[color:var(--color-panel-2)] font-bold deitado:h-8 deitado:w-8">
+            <span className="relative flex size-[max(36px,12cqh)] shrink-0 items-center justify-center overflow-hidden rounded-full bg-[color:var(--color-panel-2)] text-[max(16px,6cqh)] font-bold">
               {camera ? <Video track={camera} /> : [...m.from][0]?.toUpperCase()}
             </span>
             <span className="min-w-0">
-              <span className="block truncate text-xs font-semibold">
+              <span className="block truncate text-[max(12px,3.5cqh)] font-semibold leading-tight">
                 {m.professor && <AdminTag />}
                 {m.from}
               </span>
-              <span className="line-clamp-3 break-words text-sm max-sm:line-clamp-2">{captionText(m)}</span>
+              <span className="line-clamp-3 break-words text-[max(14px,4.6cqh)] leading-tight max-sm:line-clamp-2">{captionText(m)}</span>
             </span>
           </button>
         );
@@ -665,7 +675,8 @@ export function TurmaScreen({
       />
     </div>
   ) : (
-    <div className={`pointer-events-none absolute inset-0 z-10 m-auto ${full ? "h-[min(100dvh,calc(100vw*9/16))] w-[min(100vw,calc(100dvh*16/9))]" : STAGE}`}>
+    // `cqh` = 1% da altura do palco: as legendas crescem com ele, para o admin ler de longe.
+    <div className={`pointer-events-none absolute inset-0 z-10 m-auto [container-type:size] ${full ? "h-[min(100dvh,calc(100vw*9/16))] w-[min(100vw,calc(100dvh*16/9))]" : STAGE}`}>
       <Captions
         messages={captioned}
         people={people}
@@ -691,6 +702,12 @@ export function TurmaScreen({
         <span data-turma-count={people.length} className="text-[color:var(--color-ink-dim)]">
           {students.length} {students.length === 1 ? "convidado" : "convidados"}
           {entryLocked && " · 🔒 entrada trancada"}
+          {recordingNow && recordingSince === null && (
+            <span data-turma-recording>
+              {" · "}
+              <span className="text-[color:var(--color-danger)]">●</span> gravando
+            </span>
+          )}
         </span>
         {turma.state !== "connected" && (
           <span className="text-[color:var(--color-warn)]">{link}</span>
@@ -723,17 +740,19 @@ export function TurmaScreen({
       {turma.state !== "connected" && (
         <p className={`${note} text-[color:var(--color-warn)] ${full ? "" : "hidden deitado:block"}`}>{link}</p>
       )}
-      {recordingNow && (
-        <p role="status" data-turma-recording className={note}>
-          <span className="text-[color:var(--color-danger)]">●</span>{" "}
-          {recordingSince !== null ? (
-            <>
-              Gravando no seu computador <RecordingClock since={recordingSince} />
-            </>
-          ) : (
-            "Esta reunião está sendo gravada pelo admin. Sua voz entra. Se você escrever ao @admin, entram também a mensagem, seu nome e sua câmera em miniatura."
-          )}
+      {recordingSince !== null ? (
+        <p role="status" className={note}>
+          <span className="text-[color:var(--color-danger)]">●</span> Gravando no seu computador <RecordingClock since={recordingSince} />
         </p>
+      ) : (
+        recordingNow && (
+          <Brief ms={10_000}>
+            <p role="status" data-turma-recording-notice className={note}>
+              <span className="text-[color:var(--color-danger)]">●</span> Esta reunião está sendo gravada pelo admin. Sua voz entra. Se você
+              escrever ao @admin, entram também a mensagem, seu nome e sua câmera em miniatura.
+            </p>
+          </Brief>
+        )
       )}
       {notice && (
         <p role="status" className={`${note} text-[color:var(--color-warn)]`}>
