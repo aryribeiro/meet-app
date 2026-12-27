@@ -112,6 +112,9 @@ Este é um web app de uso pessoal: o código é aberto para quem quiser implanta
 - **Ligar, desligar e trocar a câmera no grupo**: cada um controla a sua, ao lado do microfone. Desligada, a luz apaga e no lugar
   fica a foto de perfil ou a inicial do nome, também na gravação; depois de uma queda, continua desligada. A engrenagem troca câmera,
   microfone e saída de som (esta, só onde o navegador deixa escolher) sem sair da reunião.
+- **Marcador de tela do admin** (☰, antes do microfone, ou Alt+M): pincel, marca-texto, borracha, texto, formas, seta, laser e
+  imagem, por cima da apresentação ou da câmera dele. Ctrl+Z desfaz, Ctrl+Y refaz e Ctrl+V cola uma imagem (png, jpg ou webp).
+  Todos veem no mesmo lugar, quem chega depois também, e entra na gravação. Fechar apaga tudo, para todos. Convidado não desenha.
 - **Foto de perfil no grupo**: escolhida antes de entrar, aparece quando a câmera da pessoa some ou a imagem
   congela por 3 segundos, e sai quando o vídeo volta. Vai cifrada aos participantes, também a quem chega depois;
   fica só no navegador de quem escolheu, por 30 dias, até trocar ou remover.
@@ -262,6 +265,8 @@ primeiro deploy: até lá, quem chegar antes consegue entrar no painel.
 | `node scripts/e2e-ciclo.mjs` | Começo e fim: espera longa não cai, convidado atrasado conecta, encerrou = convidado na página inicial sem voltar à chamada |
 | `node scripts/e2e-turma.mjs` | **Aula real** (professora e 3 alunos): 38 checks — quem entra como quê, definição que chega, chave errada não abre nada, mutar todos e liberar um, aluno forçando microfone e tela por fora da página é recusado, quem foi mutado ou tirado não escapa recarregando, tela em 1080p, mensagens, encerramento |
 | `CANAL=chrome JANELA=1 node scripts/e2e-turma-midia.mjs` | **Entrada, mãos, foto e gravação**: 41 checks, conferindo os arquivos com o ffmpeg |
+| `npm run test:marks` | Marcador, em Node puro: 17 checks — o que vai pela rede, o que se recusa, geometria |
+| `node scripts/e2e-turma-marcador.mjs` | **Marcador de tela**: 31 checks — mesmo lugar em telas diferentes, quem chega depois, colar, gravação, queda, fechar apaga, convidado não desenha (precisa do ffmpeg) |
 | `npm run test:yuv` | Colagem do círculo e das legendas sobre o quadro da gravação, em Node puro: 9 checks |
 | `node scripts/turma-grava-tela.mjs` | **Gravação com tela de verdade**: 3 checks — linhas e quadros do arquivo, ritmo do convidado com e sem gravação (`MONITOR=1` para a tela inteira, `JANELA=1600,1000` para janela menor) |
 | `node scripts/turma-grava-escondida.mjs` | **Gravação com o professor em outra aba**: quadros, som e imagem parada no trecho escondido |

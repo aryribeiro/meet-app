@@ -1,7 +1,9 @@
 // Gravação e foto da aula. Tudo é montado no computador do professor e salvo nele:
 // nada disto passa por servidor nosso.
 import { RemoteVideoTrack, Track, type ByteStreamReader, type LocalTrack, type Participant, type RemoteTrack, type Room } from "livekit-client";
+import { MarkTiles, paintMark, type Drawn, type MarkBoard } from "@/lib/client/markBoard";
 import type { FromRecordWorker, ToRecordWorker } from "@/lib/client/recordWorker";
+import { recordedScale } from "@/lib/shared/marks";
 import { Mp4Index } from "@/lib/shared/mp4";
 import { frameLines, isPortrait } from "@/lib/shared/video";
 import { FACE_MAX_CHARS, FACE_SIDE, RECORD_FACE, RECORD_GAP, RECORD_HEIGHT, RECORD_WIDTH, TURMA_PHOTO_SIDE, TURMA_PROFESSOR, jpegSize, recordLayout, shownName, wrapLines } from "@/lib/shared/turma";
@@ -263,6 +265,8 @@ export async function startRecording(
   captions: () => RecordedCaption[],
   /** Foto escolhida ao entrar: fica no lugar da câmera desligada. */
   photoUrl: (identity: string) => string | undefined,
+  /** Marcações na tela, de todos os admins. */
+  board: MarkBoard,
   /** Linhas do vídeo: 1440 num monitor maior que 1080p, para o arquivo ficar nítido como a tela. */
   lines: number,
 ): Promise<Recording | null> {
@@ -499,6 +503,27 @@ export async function startRecording(
       ctx.restore();
     });
   };
+  const me = room.localParticipant.identity;
+  const markScale = (shared: RemoteTrack | LocalTrack | null) => {
+    const { width, height } = shared?.mediaStreamTrack.getSettings() ?? {};
+    return width && height ? recordedScale(width, height, canvas.width, canvas.height) : 1;
+  };
+  /** Apresentando, por cima da tela; sem apresentação, por cima da câmera de quem marcou. */
+  const paintMarks = ({ admins, shared }: ReturnType<typeof cast>) => {
+    const put = (list: Drawn[], x: number, y: number, scale: number) => {
+      if (list.length === 0) return;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(scale, scale);
+      for (const d of list) paintMark(ctx, d);
+      ctx.restore();
+    };
+    if (shared) {
+      const s = markScale(shared);
+      return put(board.layers(me), (RECORD_WIDTH * (1 - s)) / 2, (RECORD_HEIGHT * (1 - s)) / 2, s);
+    }
+    recordLayout(false, admins.length).forEach((b, i) => put(board.layers(me, admins[i]!.identity), b.x, b.y, b.width / RECORD_WIDTH));
+  };
   /** À esquerda das câmeras, sem cobri-las. */
   const captionWidth = ({ admins, shared }: ReturnType<typeof cast>) => {
     const free = (shared ? RECORD_WIDTH - admins.length * (RECORD_FACE + RECORD_GAP) : RECORD_WIDTH) - CAPTION.margin * 2;
@@ -512,6 +537,7 @@ export async function startRecording(
     const screen = watcher.get(who.shared);
     if (screen) draw(ctx, screen, 0, 0, RECORD_WIDTH, RECORD_HEIGHT, "whole");
     paintAdmins(who);
+    paintMarks(who);
     paintCaptions(list, captionWidth(who));
   };
 
@@ -543,6 +569,8 @@ export async function startRecording(
     };
     let [adminsKey, captionsKey, camerasKey] = ["", "", ""];
     let seen = new Set<string>();
+    const marks = new MarkTiles(canvas.width, canvas.height);
+    let marksKey = "";
     const decorate = () => {
       const who = cast();
       const slots = recordLayout(true, who.admins.length);
@@ -568,6 +596,12 @@ export async function startRecording(
         ctx.clearRect(0, 0, RECORD_WIDTH, RECORD_HEIGHT);
         paintAdmins(who, true);
         place("admins", left, edge, RECORD_WIDTH, RECORD_HEIGHT);
+      }
+      const shrink = markScale(who.shared);
+      const markKey = `${board.version} ${shrink}`;
+      if (markKey !== marksKey) {
+        marksKey = markKey;
+        for (const t of marks.update(board.layers(me), shrink)) send({ kind: "tile", ...t }, t.data ? [t.data] : []);
       }
       const list = captions();
       const width = captionWidth(who);

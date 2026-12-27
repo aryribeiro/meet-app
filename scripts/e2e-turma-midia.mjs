@@ -204,11 +204,16 @@ try {
   check("com 3 convidados, a tela vai a 4 Mbps e 30 quadros", layer.maxBitrate === 4_000_000 && layer.maxFramerate === 30, JSON.stringify(layer));
   const got = await a1.locator("[data-turma-screen] > video").evaluate(async (v) => {
     const n = () => v.getVideoPlaybackQuality().totalVideoFrames;
-    const [from, at] = [n(), performance.now()];
-    await new Promise((r) => setTimeout(r, 3000));
-    return { fps: ((n() - from) * 1000) / (performance.now() - at), w: v.videoWidth, h: v.videoHeight };
+    // Uma amostra só de 3 s reprova por um soluço da internet: vale a do meio de três.
+    const all = [];
+    for (let i = 0; i < 3; i++) {
+      const [from, at] = [n(), performance.now()];
+      await new Promise((r) => setTimeout(r, 3000));
+      all.push(((n() - from) * 1000) / (performance.now() - at));
+    }
+    return { fps: [...all].sort((a, b) => a - b)[1], all: all.map((f) => f.toFixed(1)), w: v.videoWidth, h: v.videoHeight };
   });
-  console.log(`  tela no convidado: ${got.w}x${got.h}, ${got.fps.toFixed(1)} fps`);
+  console.log(`  tela no convidado: ${got.w}x${got.h}, ${got.fps.toFixed(1)} fps (${got.all.join(", ")})`);
   const mine = await prof.locator("[data-turma-screen] > video").evaluate((v) => v.videoHeight);
   check(`quem apresenta vê a tela em ${LINES}p, sem encolher`, mine === LINES, String(mine));
   check("o convidado recebe a tela em 1080p, com movimento fluido", got.h === 1080 && got.fps > 24, JSON.stringify(got));
