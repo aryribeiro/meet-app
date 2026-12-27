@@ -133,8 +133,11 @@ try {
   await fresh.locator("button:enabled", { hasText: "Entrar na reunião" }).click({ timeout: 10000 }).catch(() => join_(fresh, "Desconhecido", `#s=${key}`));
   check("abriu: gente nova entra", await seen(fresh.locator('main[data-turma-state="connected"]'), 30000));
   await fresh.context().close();
+  // O outro admin entra falando e sai pela porta: o som dele não pode ficar na página de quem ficou.
+  const heard = await prof.waitForFunction(() => document.querySelector("[data-turma-audio]"), null, { timeout: 10000 }).then(() => true, () => false);
   await prof2.context().close();
   await prof.locator('[data-turma-count="4"]').waitFor({ timeout: 30000 });
+  check("quem sai leva o som junto", heard && (await prof.waitForFunction(() => !document.querySelector("[data-turma-audio]"), null, { timeout: 5000 }).then(() => true, () => false)));
 
   console.log("— Foto da turma —");
   const shot = prof.waitForEvent("download", { timeout: 30000 });
@@ -219,6 +222,14 @@ try {
     }
     return { fps: [...all].sort((a, b) => a - b)[1], all: all.map((f) => f.toFixed(1)), w: v.videoWidth, h: v.videoHeight };
   });
+  // Se vier lenta, isto diz quem segurou: "bandwidth" = estimativa de internet; "cpu" = o computador.
+  const why = await prof.evaluate(async () => {
+    const all = [...(await window.__turmaQA.room().localParticipant.getTrackPublication("screen_share").track.sender.getStats()).values()];
+    const out = all.find((s) => s.type === "outbound-rtp");
+    const pair = all.find((s) => s.type === "candidate-pair" && s.availableOutgoingBitrate);
+    return `limite ${out.qualityLimitationReason}, envia ${out.framesPerSecond ?? 0} fps em ${out.frameHeight}p, internet estimada ${((pair?.availableOutgoingBitrate ?? 0) / 1e6).toFixed(1)} Mbps, codifica em ${((1000 * out.totalEncodeTime) / out.framesEncoded).toFixed(0)} ms`;
+  });
+  console.log(`  tela na saída: ${why}`);
   console.log(`  tela no convidado: ${got.w}x${got.h}, ${got.fps.toFixed(1)} fps (${got.all.join(", ")})`);
   const mine = await prof.locator("[data-turma-screen] > video").evaluate((v) => v.videoHeight);
   check(`quem apresenta vê a tela em ${LINES}p, sem encolher`, mine === LINES, String(mine));

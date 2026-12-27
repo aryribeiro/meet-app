@@ -4,7 +4,7 @@
 // transparente por cima do palco. Todos veem; só o admin que abriu o menu desenha.
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type PointerEvent as Pointer, type ReactNode } from "react";
 import { STROKE_MAX, markFont, newMarkId, paintMark, type MarkBoard } from "@/lib/client/markBoard";
-import { MARK_H, MARK_TEXT_MAX, MARK_W, MARK_WIDTH_MAX, frameOf, moved, pick, scaled, type Mark, type MarkKind } from "@/lib/shared/marks";
+import { MARK_H, MARK_TEXT_MAX, MARK_W, MARK_WIDTH_MAX, frameOf, mirrored, moved, pick, scaled, type Mark, type MarkKind } from "@/lib/shared/marks";
 
 type Tool = "select" | "eraser" | Exclude<MarkKind, "image">;
 
@@ -129,8 +129,11 @@ export function useMarker(board: MarkBoard, allowed: boolean, onNotice: (text: s
 type Gesture = { before: Mark[]; x: number; y: number; mark?: Mark; resize?: boolean };
 const HANDLE = 7;
 
-/** A folha por cima do palco. `who`: só as marcações desta pessoa. Sem `marker`, só mostra. */
-export function MarkSheet({ board, me, who, marker }: { board: MarkBoard; me: string; who?: string; marker?: Marker }) {
+/**
+ * A folha por cima do palco. `who`: só as marcações desta pessoa. Sem `marker`, só mostra.
+ * `flip`: o vídeo debaixo está espelhado para mim; guardo e mando a posição que os outros veem.
+ */
+export function MarkSheet({ board, me, who, marker, flip = false }: { board: MarkBoard; me: string; who?: string; marker?: Marker; flip?: boolean }) {
   const ref = useRef<HTMLCanvasElement | null>(null);
   const gesture = useRef<Gesture | null>(null);
   const field = useRef<HTMLInputElement | null>(null);
@@ -149,11 +152,13 @@ export function MarkSheet({ board, me, who, marker }: { board: MarkBoard; me: st
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, w, h);
       ctx.setTransform(k, 0, 0, k, 0, 0);
-      for (const d of board.layers(me, who)) paintMark(ctx, d);
+      for (const d of board.layers(me, who)) paintMark(ctx, flip ? { ...d, mark: mirrored(d.mark) } : d);
       const m = board.mine.find((o) => o.id === selected);
       if (!m) return;
-      const a = frameOf(m);
+      const a = frameOf(flip ? mirrored(m) : m);
       const px = devicePixelRatio / k;
+      // O canto de aumentar é o mesmo dos outros: espelhado, ele fica à esquerda.
+      const corner = flip ? a.x : a.x + a.w;
       ctx.strokeStyle = "#2563eb";
       ctx.lineWidth = 1.5 * px;
       ctx.setLineDash([6 * px, 4 * px]);
@@ -161,7 +166,7 @@ export function MarkSheet({ board, me, who, marker }: { board: MarkBoard; me: st
       ctx.setLineDash([]);
       ctx.fillStyle = "#ffffff";
       ctx.beginPath();
-      ctx.rect(a.x + a.w - HANDLE * px, a.y + a.h - HANDLE * px, HANDLE * 2 * px, HANDLE * 2 * px);
+      ctx.rect(corner - HANDLE * px, a.y + a.h - HANDLE * px, HANDLE * 2 * px, HANDLE * 2 * px);
       ctx.fill();
       ctx.stroke();
     };
@@ -175,18 +180,18 @@ export function MarkSheet({ board, me, who, marker }: { board: MarkBoard; me: st
       size.disconnect();
       if (frame) cancelAnimationFrame(frame);
     };
-  }, [board, me, who, selected]);
+  }, [board, me, who, selected, flip]);
 
   // A apresentação acabou no meio de um traço: o gesto termina junto.
   const release = marker?.setDrawing;
   useEffect(() => () => release?.(false), [release]);
 
   const round = (v: number) => Math.round(v * 10) / 10;
-  /** Do ponto na tela para o palco de 1920x1080. */
+  /** Do ponto na tela para o palco de 1920x1080, como os outros o veem. */
   const spot = (e: { clientX: number; clientY: number }) => {
     const box = ref.current!.getBoundingClientRect();
     const scale = MARK_W / box.width;
-    return { x: round((e.clientX - box.left) * scale), y: round((e.clientY - box.top) * scale), scale };
+    return { x: round((flip ? box.right - e.clientX : e.clientX - box.left) * scale), y: round((e.clientY - box.top) * scale), scale };
   };
   const swap = (from: Mark, to: Mark) => board.show(board.mine.map((m) => (m === from ? to : m)));
   const erase = (x: number, y: number, reach: number) => {
@@ -207,7 +212,7 @@ export function MarkSheet({ board, me, who, marker }: { board: MarkBoard; me: st
     ctx.font = markFont(size);
     const w = Math.ceil(ctx.measureText(text).width);
     ctx.restore();
-    board.change([...board.mine, { id: newMarkId(), kind: "text", color: marker.color, width: size, text, p: [at.x, round(at.y - size * 0.65), w, round(size * 1.3)] }]);
+    board.change([...board.mine, { id: newMarkId(), kind: "text", color: marker.color, width: size, text, p: [flip ? round(at.x - w) : at.x, round(at.y - size * 0.65), w, round(size * 1.3)] }]);
   };
 
   const down = (e: Pointer<HTMLCanvasElement>) => {
@@ -297,6 +302,8 @@ export function MarkSheet({ board, me, who, marker }: { board: MarkBoard; me: st
     board.commit(g.before);
   };
 
+  // O campo fica onde cliquei: a posição guardada pode ser a espelhada.
+  const draftX = draft && (flip ? MARK_W - draft.x : draft.x) / draft.scale;
   const cursor = !marker ? "" : marker.tool === "select" ? "cursor-move" : marker.tool === "text" ? "cursor-text" : "cursor-crosshair";
   return (
     <div className={`absolute inset-0 ${marker ? "" : "pointer-events-none"}`}>
@@ -324,11 +331,11 @@ export function MarkSheet({ board, me, who, marker }: { board: MarkBoard; me: st
           }}
           className="absolute min-w-24 rounded border border-dashed border-[#2563eb] bg-black/30 p-0 font-semibold outline-none"
           style={{
-            left: draft.x / draft.scale,
+            left: draftX!,
             top: (draft.y - textSize(marker.width) * 0.65) / draft.scale,
             height: (textSize(marker.width) * 1.3) / draft.scale,
             fontSize: textSize(marker.width) / draft.scale,
-            width: `calc(100% - ${draft.x / draft.scale}px)`,
+            width: `calc(100% - ${draftX}px)`,
             color: marker.color,
           }}
         />

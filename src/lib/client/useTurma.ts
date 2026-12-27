@@ -263,6 +263,7 @@ export function useTurma(opts: TurmaOptions) {
     };
     // Só toca microfone, ou som de tela de professor. O servidor de mídia (1.14.1) já recusa
     // voz com rótulo de câmera; esta é a segunda barreira, caso uma versão futura deixe passar.
+    const sounds = new Map<RemoteTrack, HTMLMediaElement>();
     const audio = (track: RemoteTrack, pub: RemoteTrackPublication, from: Participant, on: boolean) => {
       if (track.kind !== Track.Kind.Audio) return;
       if (on && !audible(pub.source, from)) return pub.setSubscribed(false);
@@ -270,8 +271,12 @@ export function useTurma(opts: TurmaOptions) {
         const el = document.body.appendChild(track.attach());
         el.setAttribute("data-turma-audio", "1");
         el.muted = !speakerRef.current;
+        sounds.set(track, el);
+      } else {
+        // A biblioteca solta o som antes de avisar: `detach()` aqui já não diz qual era o elemento.
+        sounds.get(track)?.remove();
+        sounds.delete(track);
       }
-      else for (const el of track.detach()) el.remove();
     };
     // O professor pediu a foto: contagem na tela e, no fim dela, uma foto da própria câmera.
     let posing = false;
