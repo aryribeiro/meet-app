@@ -212,12 +212,6 @@ export const moved = (m: Mark, dx: number, dy: number): Mark => ({
   p: m.p.map((v, i) => (isBox(m) && i > 1 ? v : tidy(v + (i % 2 ? dy : dx)))),
 });
 
-/** Onde ela aparece num vídeo espelhado. Texto e imagem trocam de lado sem virar: continuam legíveis. */
-export const mirrored = (m: Mark): Mark => ({
-  ...m,
-  p: isBox(m) ? [MARK_W - m.p[0]! - m.p[2]!, ...m.p.slice(1)] : m.p.map((v, i) => (i % 2 ? v : MARK_W - v)),
-});
-
 /** Aumenta ou encolhe a partir do canto de cima à esquerda, na mesma proporção. */
 export function scaled(m: Mark, by: number): Mark {
   const a = frameOf(m);

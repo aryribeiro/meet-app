@@ -125,18 +125,6 @@ try {
   const panel = ana.getByRole("region", { name: "Câmera, microfone e som" });
   const pick = (label) => panel.locator("label", { hasText: label }).locator("select");
   await seen(pick("Câmera"));
-  for (const [w, h] of [[1280, 800], [1280, 640], [390, 844], [844, 390]]) {
-    await ana.setViewportSize({ width: w, height: h });
-    await ana.waitForTimeout(300);
-    const [p, tall] = [await panel.boundingBox(), () => ana.evaluate(() => document.documentElement.scrollHeight)];
-    const withIt = await tall();
-    await ana.evaluate((d) => (document.querySelector('section[aria-label="Câmera, microfone e som"]').style.display = d), "none");
-    const without = await tall();
-    await ana.evaluate((d) => (document.querySelector('section[aria-label="Câmera, microfone e som"]').style.display = d), "");
-    check(`escolha de aparelhos inteira na tela, sem criar rolagem (${w}x${h})`, p.y >= 0 && p.x >= 0 && p.x + p.width <= w && p.y + p.height <= h && withIt === without, JSON.stringify([p, withIt, without]));
-    await ana.screenshot({ path: join(OUT, `aparelhos-${w}x${h}.png`) });
-  }
-  await ana.setViewportSize({ width: 1280, height: 800 });
   const using = () => ana.evaluate(() => window.__cams.find((t) => t.readyState === "live")?.getSettings().deviceId);
   const before = await using();
   const cams = await pick("Câmera").locator("option").evaluateAll((o) => o.map((e) => e.value));

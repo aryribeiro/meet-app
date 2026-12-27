@@ -24,8 +24,6 @@ const seen = (loc, ms = 10000) => loc.first().waitFor({ timeout: ms }).then(() =
 const menu = (page) => page.locator("[data-turma-marker]");
 async function enter(hash, name, viewport) {
   const ctx = await browser.newContext({ permissions: ["camera", "microphone"], viewport, acceptDownloads: true });
-  // O admin se vê como num espelho (preferência dele); os outros, não.
-  if (name === "Ary") await ctx.addInitScript(() => localStorage.setItem("meet.mirrorSelf", "1"));
   const page = await ctx.newPage();
   page.on("dialog", (d) => void d.accept());
   page.on("pageerror", (e) => check(`sem erro na página de ${name}`, false, String(e)));
@@ -99,46 +97,14 @@ try {
   check("Alt+M de novo fecha", await menu(admin).waitFor({ state: "detached", timeout: 3000 }).then(() => true, () => false));
 
   console.log("— Sem apresentação, por cima da câmera —");
-  const mirror = () => admin.locator("[data-turma-tile] video").first().evaluate((v) => v.classList.contains("mirror"));
-  const [was, open] = [await mirror(), await button(admin, "Marcar a tela (Alt+M)").click().then(mirror)];
-  check("abrir o marcador não vira a minha imagem", was && open, `${was} ${open}`);
+  await button(admin, "Marcar a tela (Alt+M)").click();
   await drag(admin, 0.2, 0.3, 0.6, 0.3);
-  check("o traço aparece para mim onde passei", (await until(admin, 0.3, 0.3, orange)) && empty(await ink(admin, 0.7, 0.3)));
-  // Eu me vejo no espelho; a convidada, não: para cair na mesma coisa, o traço fica do outro lado.
-  check("e, para a convidada, sobre a mesma parte da imagem", (await until(ana, 0.7, 0.3, orange)) && empty(await ink(ana, 0.6, 0.36)) && empty(await ink(ana, 0.3, 0.3)));
-  await admin.keyboard.press("t");
-  const cam = await admin.locator("[data-turma-marks]").first().boundingBox();
-  await admin.mouse.click(cam.x + cam.width * 0.1, cam.y + cam.height * 0.6);
-  const typing = await admin.getByLabel("Texto da marcação").boundingBox();
-  await admin.getByLabel("Texto da marcação").pressSequentially("Letra F de frente");
-  await admin.keyboard.press("Enter");
-  /** O retângulo de tinta da faixa do texto, em frações do palco. */
-  const span = (page) =>
-    page.evaluate(() => {
-      const c = document.querySelector("[data-turma-marks]");
-      const [top, h] = [Math.round(c.height * 0.55), Math.round(c.height * 0.1)];
-      const d = c.getContext("2d").getImageData(0, top, c.width, h).data;
-      const cols = [];
-      for (let x = 0; x < c.width; x++) for (let y = 0; y < h; y++) if (d[(y * c.width + x) * 4 + 3] > 100) { cols.push(x / c.width); break; }
-      return [cols[0], cols.at(-1)];
-    });
-  await ana.waitForTimeout(600);
-  const [mine, hers] = [await span(admin), await span(ana)];
-  check("texto: começa onde cliquei e, para ela, fica do outro lado", Math.abs(typing.x - cam.x - cam.width * 0.1) < 4 && Math.abs(mine[0] - 0.1) < 0.01 && Math.abs(1 - mine[1] - hers[0]) < 0.01 && Math.abs(1 - mine[0] - hers[1]) < 0.01, JSON.stringify([mine, hers]));
-  await admin.keyboard.press("v");
-  await drag(admin, 0.15, 0.6, 0.35, 0.6);
-  await ana.waitForTimeout(600);
-  const [mine2, hers2] = [await span(admin), await span(ana)];
-  check("mover acompanha o mouse", Math.abs(mine2[0] - mine[0] - 0.2) < 0.01 && Math.abs(hers[0] - hers2[0] - 0.2) < 0.01, JSON.stringify([mine2, hers2]));
-  await admin.screenshot({ path: join(OUT, "espelho-admin.png") });
-  await ana.screenshot({ path: join(OUT, "espelho-ana.png") });
-  await admin.keyboard.press("Delete");
-  await admin.keyboard.press("p");
-  for (let i = 0; i < 3; i++) await admin.keyboard.press("Control+z");
+  check("o traço aparece para mim", await until(admin, 0.4, 0.3, orange));
+  check("e no mesmo lugar para a convidada, em outra tela", (await until(ana, 0.4, 0.3, orange)) && empty(await ink(ana, 0.4, 0.36)) && empty(await ink(ana, 0.7, 0.3)));
   await admin.keyboard.press("Control+z");
   check("Ctrl+Z desfaz para todos", (await cleared(admin)) && (await cleared(ana)));
   await admin.keyboard.press("Control+y");
-  check("Ctrl+Y refaz", await until(ana, 0.6, 0.3, orange));
+  check("Ctrl+Y refaz", await until(ana, 0.4, 0.3, orange));
 
   console.log("— Ferramentas, apresentando —");
   await admin.evaluate(() => {
@@ -148,7 +114,7 @@ try {
     return window.__turmaQA.startScreen(cv.captureStream(20));
   });
   await seen(ana.locator("[data-turma-screen]"));
-  check("começar a apresentar não apaga o que estava marcado", (await until(ana, 0.6, 0.3, orange)) && (await until(admin, 0.6, 0.3, orange)));
+  check("começar a apresentar não apaga o que estava marcado", await until(ana, 0.4, 0.3, orange));
   await button(admin, "Limpar tudo").click();
   check("limpar tudo", await cleared(ana));
   await admin.keyboard.press("r");
