@@ -5,6 +5,7 @@
 //   BASE_URL=https://... node scripts/turma-grava-tela.mjs
 //   MONITOR=1     captura a tela inteira ("Tela 1"); sem isso, só a guia da apresentação
 //   JANELA=1600,1000  janela menor que a tela (sem isso, maximizada)
+//   MARCA=1       com o marcador riscando sem parar durante a medição
 //   SAIDA=pasta   guarda o vídeo e um quadro dele
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -74,7 +75,31 @@ try {
   const before = await rate();
   await admin.getByRole("button", { name: "Gravar a reunião no meu computador" }).evaluate((b) => b.click());
   await admin.waitForTimeout(3000);
+  let scribbling = Boolean(process.env.MARCA);
+  const scribble = (async () => {
+    if (!scribbling) return;
+    await admin.getByRole("button", { name: "Marcar a tela (Alt+M)" }).click();
+    const b = await admin.locator("[data-turma-marks]").first().boundingBox();
+    const go = (x, y) => admin.mouse.move(b.x + b.width * x, b.y + b.height * y);
+    await admin.keyboard.press("r");
+    await admin.getByRole("button", { name: "Retângulo cheio" }).click();
+    await go(0.6, 0.1);
+    await admin.mouse.down();
+    await go(0.7, 0.2);
+    await admin.mouse.up();
+    await admin.keyboard.press("p");
+    for (let i = 0; scribbling; i++) {
+      if (i % 200 === 0) await admin.mouse.up();
+      await go(0.3 + 0.25 * Math.sin(i / 9), 0.5 + 0.35 * Math.sin(i / 13));
+      if (i % 200 === 0) await admin.mouse.down();
+      await admin.waitForTimeout(8);
+    }
+    await admin.mouse.up();
+  })();
+  if (scribbling) await admin.waitForTimeout(1500);
   const during = await rate();
+  scribbling = false;
+  await scribble;
   await admin.getByRole("button", { name: "Parar de gravar" }).evaluate((b) => b.click());
   await admin.getByText("Gravação salva").waitFor({ timeout: 15000 });
   const dl = admin.waitForEvent("download");
@@ -92,6 +117,12 @@ try {
   check(`o arquivo sai com ${lines} linhas`, streams[0]?.height === lines, String(streams[0]?.height));
   check("o arquivo sai a 30 quadros por segundo", count(all) >= 27, String(count(all)));
   check("gravar não derruba o ritmo do convidado", during >= before * 0.75, `${before} -> ${during}`);
+  if (process.env.MARCA) {
+    const dot = (x) => [...execFileSync("ffmpeg", ["-v", "error", "-ss", "8", "-i", file, "-frames:v", "1", "-vf", `crop=2:2:iw*${x}:ih*0.15,format=rgb24`, "-f", "rawvideo", "-"]).subarray(0, 3)];
+    const [inside, outside] = [dot(0.65), dot(0.72)];
+    const orange = (c) => Math.abs(c[0] - 249) + Math.abs(c[1] - 115) + Math.abs(c[2] - 22) < 60;
+    check("a marcação está no vídeo, no lugar e na cor certos", orange(inside) && !orange(outside), JSON.stringify([inside, outside]));
+  }
   console.log("  arquivos em", OUT);
 } catch (err) {
   check("roteiro completo", false, String(err));

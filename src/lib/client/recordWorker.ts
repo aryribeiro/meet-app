@@ -10,7 +10,9 @@ export type ToRecordWorker =
   /** As câmeras que devem estar no ar. Quem já estava vem sem `readable`. */
   | { kind: "cameras"; list: Array<{ id: string; x: number; y: number; side: number; readable?: ReadableStream<VideoFrame> }> }
   /** Um desenho parado por lugar; sem `data`, o lugar fica vazio. */
-  | { kind: "sticker"; slot: "admins" | "captions"; box?: { x: number; y: number; w: number; h: number }; data?: ArrayBuffer };
+  | { kind: "sticker"; slot: "admins" | "captions"; box?: { x: number; y: number; w: number; h: number }; data?: ArrayBuffer }
+  /** Um pedaço das marcações na tela, pelo número; sem `data`, ficou vazio. */
+  | { kind: "tile"; at: number; box?: { x: number; y: number; w: number; h: number }; data?: ArrayBuffer };
 
 /** `direct`: a tela está indo direto; a página só precisa mandar os desenhos. */
 export interface FromRecordWorker {
@@ -95,7 +97,14 @@ let writing = 0;
 let screenTurn = 0;
 const cameras = new Map<string, { live: Live; x: number; y: number; side: number; turn: number; round: Sticker | null }>();
 /** Guardado como veio: a conta das cores depende da tela, que pode chegar depois. */
-const drawings = new Map<string, { made: Sticker; bt709: boolean; rgba: Uint8ClampedArray; box: { x: number; y: number; w: number; h: number } }>();
+interface Drawing {
+  made: Sticker;
+  bt709: boolean;
+  rgba: Uint8ClampedArray;
+  box: { x: number; y: number; w: number; h: number };
+}
+const drawings = new Map<string, Drawing>();
+const tiles = new Map<number, Drawing>();
 
 const bt709 = () => screen?.color?.matrix !== "smpte170m" && screen?.color?.matrix !== "bt470bg";
 const stamp = () => (lastStamp = Math.max(lastStamp + 1, Math.round(performance.now() * 1000)));
@@ -135,8 +144,12 @@ function takeScreen(): void {
   }
 }
 
-function paste(slot: string): void {
-  const d = drawings.get(slot);
+const drawing = ({ x, y, w, h }: Drawing["box"], data: ArrayBuffer): Drawing => {
+  const rgba = new Uint8ClampedArray(data);
+  return { made: sticker(rgba, x, y, w, h, bt709()), bt709: bt709(), rgba, box: { x, y, w, h } };
+};
+
+function paste(d: Drawing | undefined): void {
   if (!d) return;
   if (d.bt709 !== bt709()) Object.assign(d, { bt709: bt709(), made: sticker(d.rgba, d.box.x, d.box.y, d.box.w, d.box.h, bt709()) });
   stick(out, W, H, d.made);
@@ -146,7 +159,7 @@ function tick(): void {
   takeScreen();
   if (place) {
     out.set(base);
-    paste("admins");
+    paste(drawings.get("admins"));
     for (const c of cameras.values()) {
       if (c.live.turn !== c.turn) {
         c.turn = c.live.turn;
@@ -155,7 +168,8 @@ function tick(): void {
       }
       if (c.round) stick(out, W, H, c.round);
     }
-    paste("captions");
+    for (const t of tiles.values()) paste(t);
+    paste(drawings.get("captions"));
     const color = screen?.color;
     void write(new VideoFrame(out, { format: "I420", codedWidth: W, codedHeight: H, timestamp: stamp(), ...(color ? { colorSpace: color } : {}) }));
   }
@@ -204,10 +218,11 @@ self.onmessage = ({ data }: MessageEvent<ToRecordWorker>) => {
       }
       return;
     case "sticker":
-      if (data.box && data.data) {
-        const { x, y, w, h } = data.box;
-        const rgba = new Uint8ClampedArray(data.data);
-        drawings.set(data.slot, { made: sticker(rgba, x, y, w, h, bt709()), bt709: bt709(), rgba, box: data.box });
-      } else drawings.delete(data.slot);
+      if (data.box && data.data) drawings.set(data.slot, drawing(data.box, data.data));
+      else drawings.delete(data.slot);
+      return;
+    case "tile":
+      if (data.box && data.data) tiles.set(data.at, drawing(data.box, data.data));
+      else tiles.delete(data.at);
   }
 };

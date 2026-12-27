@@ -123,6 +123,23 @@ export function jpegSize(b: Uint8Array): { width: number; height: number } | nul
   return null;
 }
 
+/** O mesmo, para JPEG, PNG e WebP; null = outro formato ou começo estragado. */
+export function imageSize(b: Uint8Array): { width: number; height: number } | null {
+  if (b.length < 30) return null;
+  const text = (at: number, n: number) => String.fromCharCode(...b.subarray(at, at + n));
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  if (text(1, 3) === "PNG" && text(12, 4) === "IHDR") return { width: v.getUint32(16), height: v.getUint32(20) };
+  if (text(0, 4) !== "RIFF" || text(8, 4) !== "WEBP") return jpegSize(b);
+  const kind = text(12, 4);
+  if (kind === "VP8X") return { width: 1 + (v.getUint32(24, true) & 0xffffff), height: 1 + (v.getUint32(26, true) >>> 8) };
+  if (kind === "VP8 ") return { width: v.getUint16(26, true) & 0x3fff, height: v.getUint16(28, true) & 0x3fff };
+  if (kind === "VP8L") {
+    const bits = v.getUint32(21, true);
+    return { width: 1 + (bits & 0x3fff), height: 1 + ((bits >>> 14) & 0x3fff) };
+  }
+  return null;
+}
+
 /** Foto escolhida antes de entrar: ocupa o lugar do vídeo que parou, também no palco. */
 export const TURMA_PHOTO_SIDE = 512;
 
