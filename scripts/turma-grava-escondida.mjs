@@ -77,7 +77,7 @@ try {
     window.showSaveFilePicker = async (o) => (window.__arquivo = await (await navigator.storage.getDirectory()).getFileHandle(o.suggestedName, { create: true }));
     document.querySelector('button[aria-label="Gravar a reunião no meu computador"]').click();
   });
-  await until(() => document.querySelector("[data-turma-recording]") !== null);
+  await until(() => document.querySelector('button[aria-label="Parar de gravar"]') !== null);
   await sleep(5000);
   const hiddenFrom = 5;
   await fetch(`http://127.0.0.1:${PORT}/json/new?about:blank`, { method: "PUT" });
