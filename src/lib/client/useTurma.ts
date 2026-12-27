@@ -613,7 +613,7 @@ export function useTurma(opts: TurmaOptions) {
       const room = roomRef.current;
       if (!room) return;
       const me = room.localParticipant;
-      const max = screenCapture({ screen: screen.width, ratio: devicePixelRatio, inner: innerWidth, outer: outerWidth });
+      const max = monitorSize();
       const captured = given ?? (await captureScreen(max).catch(() => null));
       const video = captured?.getVideoTracks()[0];
       if (!captured || !video) return;
@@ -755,6 +755,7 @@ export function useTurma(opts: TurmaOptions) {
             photo: m.photo ?? profiles.current.get(m.who),
           })),
         (identity) => profiles.current.get(identity),
+        monitorSize().height,
       );
       if (!rec) return;
       recordingRef.current = rec;
@@ -795,6 +796,8 @@ export function useTurma(opts: TurmaOptions) {
 
   return { people, state, entered: entered.current, micsLocked, entryLocked, chatLocked, photoAt, takePhoto, recordingSince, record, stopRecording, messages, notice, setNotice, toggleMic, toggleCam, swapDevice, chooseSpeaker, speakerId, toggleHand, speakerOn, toggleSpeaker, startScreen, stopScreen, sendMessage, sendFile };
 }
+
+const monitorSize = () => screenCapture({ screen: screen.width, ratio: devicePixelRatio, inner: innerWidth, outer: outerWidth });
 
 const applySpeaker = (on: boolean) => {
   for (const el of document.querySelectorAll<HTMLMediaElement>("[data-turma-audio]")) el.muted = !on;

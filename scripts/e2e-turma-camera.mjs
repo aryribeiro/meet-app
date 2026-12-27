@@ -198,6 +198,10 @@ try {
   await admin.waitForTimeout(3500);
   await button(admin, "Parar de gravar").click();
   await admin.waitForTimeout(3000);
+  // O arquivo fica guardado: se a conferência falhar, dá para olhar o vídeo.
+  const saved = admin.waitForEvent("download");
+  await admin.evaluate(async () => Object.assign(document.createElement("a"), { href: URL.createObjectURL(await window.__arquivo.getFile()), download: "camera.mp4" }).click());
+  await (await saved).saveAs(join(OUT, "camera.mp4"));
   // Centro do círculo do admin no arquivo, na metade e no fim. A câmera de mentira tem cor viva.
   const face = await admin.evaluate(async () => {
     const v = document.createElement("video");
@@ -208,8 +212,14 @@ try {
     [cv.width, cv.height] = [v.videoWidth, v.videoHeight];
     const g = cv.getContext("2d");
     const at = async (t) => {
+      // Só o aviso de que pulou não basta: às vezes o quadro anterior ainda está na tela.
+      const shown = new Promise((r, x) => {
+        const look = (_, { mediaTime }) => (Math.abs(mediaTime - t) < 0.2 ? r() : v.requestVideoFrameCallback(look));
+        v.requestVideoFrameCallback(look);
+        setTimeout(() => x(new Error(`sem quadro em ${t} s`)), 8000);
+      });
       v.currentTime = t;
-      await new Promise((r) => (v.onseeked = r));
+      await shown;
       g.drawImage(v, 0, 0);
       // Um ponto do círculo ao lado da letra.
       return [...g.getImageData(Math.round(cv.width * 0.96), Math.round(cv.height * 0.88), 1, 1).data.slice(0, 3)];
