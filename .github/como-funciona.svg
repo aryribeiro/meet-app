@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 620" width="1000" height="620" font-family="Segoe UI, Helvetica, Arial, sans-serif" text-anchor="middle">
+  <title>Como funciona o Meet App!</title>
+  <defs>
+    <marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#64748b"/></marker>
+    <marker id="v" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="14" markerHeight="14" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#15803d"/></marker>
+    <marker id="l" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="14" markerHeight="14" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#c2410c"/></marker>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="16" markerHeight="16" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#1d4ed8"/></marker>
+  </defs>
+  <rect x="1" y="1" width="998" height="618" rx="16" fill="#ffffff" stroke="#cbd5e1" stroke-width="2"/>
+
+  <g fill="none">
+    <g stroke="#64748b" stroke-width="2" marker-end="url(#g)">
+      <path d="M135 225V75H396"/>
+      <path d="M800 225V155H500V114"/>
+      <path d="M600 75H766"/>
+    </g>
+    <path d="M234 245H766" stroke="#15803d" stroke-width="3" marker-start="url(#v)" marker-end="url(#v)"/>
+    <g stroke="#c2410c" stroke-width="3" stroke-dasharray="8 6" marker-start="url(#l)" marker-end="url(#l)">
+      <path d="M234 285H315V320H396"/>
+      <path d="M604 320H685V285H766"/>
+    </g>
+    <g stroke="#1d4ed8" stroke-width="4" marker-start="url(#a)" marker-end="url(#a)">
+      <path d="M135 309V445H396"/>
+      <path d="M604 445H865V309"/>
+    </g>
+    <path d="M500 359V401" stroke="#1d4ed8" stroke-width="3" stroke-dasharray="3 5" marker-start="url(#a)" marker-end="url(#a)"/>
+  </g>
+
+  <g stroke-width="2">
+    <rect x="40" y="225" width="190" height="80" rx="10" fill="#f8fafc" stroke="#334155"/>
+    <rect x="770" y="225" width="190" height="80" rx="10" fill="#f8fafc" stroke="#334155"/>
+    <rect x="400" y="40" width="200" height="70" rx="10" fill="#f1f5f9" stroke="#64748b"/>
+    <rect x="770" y="40" width="190" height="70" rx="10" fill="#f1f5f9" stroke="#64748b"/>
+    <rect x="400" y="285" width="200" height="70" rx="10" fill="#fff7ed" stroke="#c2410c"/>
+    <rect x="400" y="405" width="200" height="80" rx="10" fill="#eff6ff" stroke="#1d4ed8"/>
+  </g>
+
+  <g font-size="18" font-weight="600" fill="#0f172a">
+    <text x="135" y="260">Administrador</text>
+    <text x="865" y="260">Convidado</text>
+    <text x="500" y="70">Vercel</text>
+    <text x="865" y="70">Turso</text>
+    <text x="500" y="315">meet-relay</text>
+    <text x="500" y="438">meet-relay-2</text>
+  </g>
+  <g font-size="15" fill="#475569">
+    <text x="135" y="284">no navegador</text>
+    <text x="865" y="284">no navegador</text>
+    <text x="500" y="93">páginas e entrada</text>
+    <text x="865" y="93">salas ativas</text>
+    <text x="500" y="338">retransmissor principal</text>
+    <text x="500" y="462">grupo e reserva</text>
+  </g>
+
+  <path d="M40 520H960" stroke="#e2e8f0" stroke-width="2"/>
+  <g fill="none">
+    <path d="M50 553H100" stroke="#15803d" stroke-width="3"/>
+    <path d="M500 553H550" stroke="#c2410c" stroke-width="3" stroke-dasharray="8 6"/>
+    <path d="M50 590H100" stroke="#1d4ed8" stroke-width="4"/>
+    <path d="M500 590H550" stroke="#1d4ed8" stroke-width="3" stroke-dasharray="3 5"/>
+  </g>
+  <g font-size="16" fill="#334155" text-anchor="start">
+    <text x="114" y="558">conversa a dois, ligação direta</text>
+    <text x="564" y="558">conversa a dois, quando a rede impede a direta</text>
+    <text x="114" y="595">modo grupo</text>
+    <text x="564" y="595">modo grupo, em rede restrita</text>
+  </g>
+</svg>

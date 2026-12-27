@@ -214,25 +214,7 @@ No modo grupo, você entra com o microfone desligado:
 
 ## Como funciona por dentro
 
-```mermaid
-flowchart LR
-    A["Navegador do administrador"]
-    C["Navegador do convidado"]
-    V["Vercel<br/>páginas e API"]
-    T[("Turso<br/>salas e sinalização")]
-    R1["meet-relay<br/>retransmissor principal"]
-    R2["meet-relay-2<br/>servidor de grupo e reserva"]
-
-    A --> V
-    C --> V
-    V --> T
-    A <-. "a dois: direto" .-> C
-    A <-. "a dois, rede restrita" .-> R1
-    R1 <-.-> C
-    A <== "grupo" ==> R2
-    R2 <== "grupo" ==> C
-    R1 <-. "grupo, rede restrita" .-> R2
-```
+<img alt="Caminho da chamada: na conversa a dois, a ligação é direta ou passa pela meet-relay; no modo grupo, passa pela meet-relay-2. Vercel e Turso cuidam das páginas e da entrada." src=".github/como-funciona.svg" />
 
 | Peça | Papel | O que passa por ela |
 |---|---|---|
