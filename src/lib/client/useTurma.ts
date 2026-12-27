@@ -49,6 +49,9 @@ import {
   captionsAt,
   facePhoto,
   screenCapture,
+  SCREEN_PACE,
+  TURMA_SCREEN_SMALL,
+  screenPace,
   screenSend,
   shelf,
   shownName,
@@ -646,6 +649,7 @@ export function useTurma(opts: TurmaOptions) {
       video.contentHint = "detail";
       video.addEventListener("ended", () => void stopScreen());
       const send = screenSend(room.remoteParticipants.size);
+      hintScreenStart(room);
       await me.publishTrack(video, {
         source: Track.Source.ScreenShare,
         videoCodec: "vp9",
@@ -654,10 +658,12 @@ export function useTurma(opts: TurmaOptions) {
         // Com 3 camadas e captura em 1440p, o convidado recebia menos quadros na rolagem contínua.
         scalabilityMode: "L1T2",
         degradationPreference: "maintain-resolution",
-        screenShareEncoding: { maxBitrate: send.bitrate, maxFramerate: send.fps },
+        // No começo a internet estimada é pouca, e a câmera, pequena na tela, levava metade.
+        screenShareEncoding: { maxBitrate: Math.min(send.bitrate, SCREEN_START_BITRATE), maxFramerate: send.fps, priority: "high" },
       });
-      // Alguém pode ter entrado enquanto ela era publicada.
+      // Sobe ao teto de verdade, e alguém pode ter entrado enquanto ela era publicada.
       void tuneScreen(room);
+      paceScreen(room, video);
       const sound = captured.getAudioTracks()[0];
       if (sound) await me.publishTrack(sound, { source: Track.Source.ScreenShareAudio, dtx: false });
     },
@@ -831,6 +837,22 @@ const applySpeaker = (on: boolean) => {
 /** `scaleResolutionDownTo` reduz só o que sai para os convidados; o TypeScript ainda não o conhece. */
 type ScreenLayer = RTCRtpEncodingParameters & { scaleResolutionDownTo?: { maxWidth: number; maxHeight: number } };
 
+/**
+ * A biblioteca diz ao navegador por qual velocidade começar: 90% do teto da tela. Começar pelo teto
+ * de 8 Mbps encheu uma internet de 3 (medido em 27/12/2026: metade dos quadros e falhas na voz);
+ * por 4, ela ficou igual e as boas não travaram mais em 1 a 2 Mbps.
+ */
+const SCREEN_START_BITRATE = 4_000_000;
+
+/** Esse aviso sai uma vez só por ligação, e a câmera o gasta ao entrar (2.26.3): libera para a tela. */
+function hintScreenStart(room: Room): void {
+  const publisher = room.engine?.pcManager?.publisher as unknown as { hasAppliedVideoStartBitrate?: boolean } | undefined;
+  if (publisher?.hasAppliedVideoStartBitrate) publisher.hasAppliedVideoStartBitrate = false;
+}
+
+/** Telas que estão saindo em 720p por falta de internet. */
+const smallScreen = new WeakSet<MediaStreamTrack>();
+
 /** Entrou ou saiu gente: a tela apresentada se ajusta à parte de cada um, sem recomeçar. */
 async function tuneScreen(room: Room): Promise<void> {
   const track = room.localParticipant.getTrackPublication(Track.Source.ScreenShare)?.track as LocalTrack | undefined;
@@ -841,10 +863,11 @@ async function tuneScreen(room: Room): Promise<void> {
     const layer = params?.encodings[0] as ScreenLayer | undefined;
     if (!sender || !params || !layer) return;
     const { bitrate, fps } = screenSend(room.remoteParticipants.size);
-    if (layer.maxBitrate === bitrate && layer.maxFramerate === fps && layer.scaleResolutionDownTo) return;
+    const size = track && smallScreen.has(track.mediaStreamTrack) ? TURMA_SCREEN_SMALL : TURMA_SCREEN_SEND;
+    if (layer.maxBitrate === bitrate && layer.maxFramerate === fps && layer.scaleResolutionDownTo?.maxWidth === size.width) return;
     layer.maxBitrate = bitrate;
     layer.maxFramerate = fps;
-    layer.scaleResolutionDownTo = { maxWidth: TURMA_SCREEN_SEND.width, maxHeight: TURMA_SCREEN_SEND.height };
+    layer.scaleResolutionDownTo = { maxWidth: size.width, maxHeight: size.height };
     await sender.setParameters(params).catch(() => undefined);
     await new Promise((r) => setTimeout(r, 1000));
   }
@@ -853,6 +876,39 @@ async function tuneScreen(room: Room): Promise<void> {
   await track?.mediaStreamTrack
     .applyConstraints({ width: { max: TURMA_SCREEN_SEND.width }, height: { max: TURMA_SCREEN_SEND.height } })
     .catch(() => undefined);
+}
+
+/** Acompanha a tela enviada e troca entre 1080p e 720p (`screenPace`). Para sozinho quando ela sai do ar. */
+function paceScreen(room: Room, video: MediaStreamTrack): void {
+  let pace = SCREEN_PACE;
+  let last: { at: number; shown: number; sent: number; qp: number } | null = null;
+  const timer = setInterval(async () => {
+    const track = room.localParticipant.getTrackPublication(Track.Source.ScreenShare)?.track as LocalTrack | undefined;
+    if (video.readyState === "ended" || track?.mediaStreamTrack !== video) return clearInterval(timer);
+    const stats = [...((await track.sender?.getStats().catch(() => undefined))?.values() ?? [])];
+    const out = stats.find((s) => s.type === "outbound-rtp");
+    const source = stats.find((s) => s.type === "media-source");
+    if (!out || !source) return;
+    const now = { at: out.timestamp, shown: source.frames ?? 0, sent: out.framesEncoded ?? 0, qp: out.qpSum ?? 0 };
+    const before = last;
+    last = now;
+    // Ninguém assistindo, ou a camada acabou de ser religada: não há o que medir.
+    if (!before || out.active === false || now.at <= before.at || now.sent < before.sent) return;
+    const s = (now.at - before.at) / 1000;
+    const sent = now.sent - before.sent;
+    const next = screenPace(pace, {
+      shown: (now.shown - before.shown) / s,
+      sent: sent / s,
+      qp: sent > 0 ? (now.qp - before.qp) / sent : 255,
+      fps: screenSend(room.remoteParticipants.size).fps,
+    });
+    const changed = next.small !== pace.small;
+    pace = next;
+    if (!changed) return;
+    if (pace.small) smallScreen.add(video);
+    else smallScreen.delete(video);
+    void tuneScreen(room);
+  }, 1000);
 }
 
 const fitCamera = (camera: MediaStreamTrack, professor: boolean) => {

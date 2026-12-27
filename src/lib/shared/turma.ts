@@ -15,6 +15,8 @@ export const TURMA_TEACHER = { width: 1280, height: 720, bitrate: 1_200_000, fps
  * cópia reduzida da captura (`clone`) disputa com a gravação e derruba os convidados a menos de 13.
  */
 export const TURMA_SCREEN_SEND = { width: 1920, height: 1080 } as const;
+/** Quando a internet não leva 1080p em movimento: melhor 720p fluido do que 1080p aos saltos. */
+export const TURMA_SCREEN_SMALL = { width: 1280, height: 720 } as const;
 const TURMA_SCREEN_LARGE = { width: 2560, height: 1440 } as const;
 
 /**
@@ -28,12 +30,55 @@ export function screenCapture(m: { screen: number; ratio: number; inner: number;
 }
 
 /**
- * Tela apresentada: cada bit se multiplica por quem assiste. O total que sai do servidor é o da
- * sala cheia (9 × 1,5 Mbps), repartido entre quem está presente: pouca gente recebe melhor.
+ * Tela apresentada: cada bit se multiplica por quem assiste. Texto rolando em 1080p precisa de 6 a
+ * 8 Mbps para 30 quadros; com 4 a qualidade chega ao mínimo e o navegador descarta quadros (22 a 24,
+ * medido em 27/12/2026). Com até 4 pessoas saem do servidor até 24 Mbps de tela. Daí em diante o total
+ * cai: as câmeras crescem com a sala, e com 9 a tela volta a 1,5 Mbps para cada um.
  */
 export function screenSend(viewers: number): { bitrate: number; fps: number } {
-  const bitrate = Math.round(Math.min(4_000_000, Math.max(1_500_000, 13_500_000 / Math.max(1, viewers))));
+  const n = Math.max(1, viewers);
+  const total = 24_000_000 - 2_100_000 * Math.max(0, n - 4);
+  const bitrate = Math.round(Math.min(8_000_000, Math.max(1_500_000, total / n)));
   return { bitrate, fps: bitrate >= 2_500_000 ? 30 : 15 };
+}
+
+/**
+ * Tamanho da tela enviada, decidido uma vez por segundo. Sem folga para 1080p o navegador envia menos
+ * do que a internet aguenta, e por isso nunca descobre que ela aguenta mais: ficava preso em 10 quadros
+ * (medido em 27/12/2026). Em 720p os quadros passam e a estimativa volta a crescer.
+ */
+export interface ScreenPace {
+  small: boolean;
+  /** Segundos seguidos perdendo quadros, com folga e com a tela parada. */
+  bad: number;
+  good: number;
+  calm: number;
+  /** Segundos desde a última troca, e quantos esperar em 720p antes de tentar 1080p em movimento. */
+  since: number;
+  wait: number;
+  /** Voltou a 1080p por ter folga: se não segurar, a próxima espera dobra. */
+  rose: boolean;
+}
+export const SCREEN_PACE: ScreenPace = { small: false, bad: 0, good: 0, calm: 0, since: 0, wait: 5, rose: false };
+
+/** `shown` e `sent`: quadros capturados e enviados no segundo; `qp`: 0 (nítido) a 255; `fps`: o teto. */
+export function screenPace(p: ScreenPace, m: { shown: number; sent: number; qp: number; fps: number }): ScreenPace {
+  const wanted = Math.min(m.shown, m.fps);
+  const moving = wanted >= 8;
+  const since = p.since + 1;
+  const change = (small: boolean, wait: number, rose: boolean): ScreenPace => ({ small, bad: 0, good: 0, calm: 0, since: 0, wait, rose });
+  if (!p.small) {
+    const bad = moving && m.sent < wanted * 0.6 ? p.bad + 1 : 0;
+    if (bad >= 2) return change(true, p.rose ? Math.min(p.wait * 2, 160) : p.wait, false);
+    const held = p.rose && since > 10;
+    return { ...p, bad, since, rose: p.rose && !held, wait: held ? SCREEN_PACE.wait : p.wait };
+  }
+  // Parada, a tela volta a 1080p para se ler bem. Em movimento, só com folga de qualidade.
+  const calm = m.shown < 5 ? p.calm + 1 : 0;
+  if (calm >= 2) return change(false, p.wait, false);
+  const good = moving && m.sent >= wanted * 0.85 && m.qp < 130 ? p.good + 1 : 0;
+  if (good >= 3 && since >= p.wait) return change(false, p.wait, true);
+  return { ...p, good, calm, since };
 }
 
 /** Arquivos no grupo: o que sobra dos 50 Mbps do servidor com a sala cheia (36 medidos). */

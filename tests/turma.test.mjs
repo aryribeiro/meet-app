@@ -1,7 +1,7 @@
 // Regras puras do modo turma: nome mostrado e tamanho declarado no JPEG.
 import { backoff } from "../src/lib/shared/backoff.ts";
 import { check, summary } from "./_helpers.mjs";
-import { FACE_MAX_CHARS, callsAdmin, captionsAt, facePhoto, jpegSize, recordLayout, screenCapture, screenSend, shelf, shownName, turmaSeal, withoutCall, wrapLines } from "../src/lib/shared/turma.ts";
+import { FACE_MAX_CHARS, callsAdmin, captionsAt, facePhoto, jpegSize, recordLayout, SCREEN_PACE, screenCapture, screenPace, screenSend, shelf, shownName, turmaSeal, withoutCall, wrapLines } from "../src/lib/shared/turma.ts";
 
 const name = (raw, admin, want) => check(`${admin ? "admin" : "convidado"} "${raw}" aparece como "${want}"`, shownName(raw, admin) === want, shownName(raw, admin));
 name("Ary", true, "Ary");
@@ -43,8 +43,18 @@ check("captura: monitor de 1080p (100% ou 125%) e notebook ficam em 1080p", cap(
 check("captura: monitor de 1440p e 4K vão a 1440p", cap(2048, 1.25) === 1440 && cap(2560, 1) === 1440 && cap(1920, 2) === 1440);
 check("captura: zoom reduzido na página não vira monitor menor", cap(2048, 0.625, 2048, 1024) === 1440 && cap(1920, 0.5, 2000, 1000) === 1080);
 const sent = (n) => Object.values(screenSend(n)).join("@");
-check("tela: pouca gente recebe 4 Mbps a 30 quadros; sala cheia, como antes", sent(1) === "4000000@30" && sent(3) === "4000000@30" && sent(9) === "1500000@15", [1, 3, 9].map(sent).join(" "));
-check("tela: o servidor nunca manda mais que com a sala cheia", [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].every((n) => n * screenSend(n).bitrate <= 13_500_005));
+check("tela: até 3 pessoas recebem 8 Mbps a 30 quadros; sala cheia, como antes", sent(0) === "8000000@30" && sent(1) === "8000000@30" && sent(3) === "8000000@30" && sent(9) === "1500000@15", [1, 3, 9].map(sent).join(" "));
+const pace = (steps, from = SCREEN_PACE) => steps.reduce((p, [shown, sent, qp = 200, fps = 30]) => screenPace(p, { shown, sent, qp, fps }), from);
+const times = (n, step) => Array.from({ length: n }, () => step);
+const small = pace(times(2, [30, 9]));
+check("ritmo: um segundo ruim não muda o tamanho; dois seguidos vão a 720p", !pace([[30, 9]]).small && !pace([[30, 9], [30, 25], [30, 9]]).small && small.small);
+check("ritmo: tela parada, ou 15 quadros com a sala cheia, não é perda", !pace(times(20, [1, 1])).small && !pace(times(20, [30, 14, 200, 15])).small);
+check("ritmo: parou de rolar, volta a 1080p em 2 segundos", pace([[1, 1]], small).small && !pace(times(2, [1, 1]), small).small);
+check("ritmo: em movimento só volta com folga, e não antes da espera", pace(times(60, [30, 30, 180]), small).small && pace(times(4, [30, 30, 110]), small).small && !pace(times(5, [30, 30, 110]), small).small);
+const again = pace(times(2, [30, 9]), pace(times(5, [30, 30, 110]), small));
+check("ritmo: voltou e não segurou, a espera dobra", again.small && again.wait === 10 && pace(times(9, [30, 30, 110]), again).small && !pace(times(10, [30, 30, 110]), again).small);
+check("ritmo: segurou 10 segundos, a espera volta ao começo", pace(times(11, [30, 29]), pace(times(10, [30, 30, 110]), again)).wait === 5);
+check("tela: o total que sai do servidor não passa de 24 Mbps e cai quando a sala enche", [1, 2, 3, 4, 5, 6, 7, 8, 9].every((n) => n * screenSend(n).bitrate <= 24_000_000 - 2_100_000 * Math.max(0, n - 4) + 5));
 check("gravação: dois admins, lado a lado", at(false, 2) === "0,270,960,540 960,270,960,540", at(false, 2));
 check("gravação: sem câmera não há quadro", at(false, 0) === "" && at(true, 0) === "");
 const dropped = [];
