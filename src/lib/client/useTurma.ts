@@ -36,7 +36,6 @@ import {
   type PhotoDesk,
   type Recording,
 } from "@/lib/client/turmaMedia";
-import { MARK_TOPIC, MarkBoard } from "@/lib/client/markBoard";
 import { receiveTurmaFiles, sendTurmaFile } from "@/lib/client/turmaFiles";
 import { checkFile, newChatId, parseChatPayload, sanitizeChatText, type FileTransfer } from "@/lib/shared/chat";
 import {
@@ -171,8 +170,6 @@ export function useTurma(opts: TurmaOptions) {
   /** Escolhendo o arquivo: um segundo clique não pode começar outra gravação. */
   const recordStarting = useRef(false);
   const deskRef = useRef<PhotoDesk | null>(null);
-  /** Marcações na tela: as minhas sobrevivem a uma queda; as dos outros vêm de novo. */
-  const [board] = useState(() => new MarkBoard());
   const sealRef = useRef("");
   const [messages, setMessages] = useState<TurmaMessage[]>([]);
   const messagesRef = useRef(messages);
@@ -290,11 +287,6 @@ export function useTurma(opts: TurmaOptions) {
         });
     };
     if (professor) deskRef.current = photoDesk(room, () => sealRef.current);
-    const isAdmin = (id: string) => {
-      const who = room.remoteParticipants.get(id);
-      return Boolean(who && isProfessor(who));
-    };
-    board.receivePictures(room, () => sealRef.current, isAdmin);
     const photos = profiles.current;
     const keepPhoto = (id: string, picture: Blob | null) => {
       const old = photos.get(id);
@@ -389,21 +381,13 @@ export function useTurma(opts: TurmaOptions) {
     for (const e of [RoomEvent.ParticipantConnected, RoomEvent.ParticipantDisconnected] as const) room.on(e, () => void tuneScreen(room));
     room
       // Quem chega depois recebe a foto quando já consegue ler dados: antes disso ela se perderia.
-      .on(RoomEvent.ParticipantActive, (p) => {
-        if (p === room.localParticipant) return;
-        showMe(p.identity);
-        if (professor) board.greet(p.identity);
-      })
+      .on(RoomEvent.ParticipantActive, (p) => p !== room.localParticipant && showMe(p.identity))
       // Quem recarrega a página sai e volta: a foto nova pode chegar antes do aviso da saída.
       .on(RoomEvent.ParticipantDisconnected, ({ identity }) => {
-        board.forget(identity);
         setTimeout(() => !left && !room.remoteParticipants.has(identity) && keepPhoto(identity, null), 5000);
       })
       // Para os outros, uma queda longa é saída e volta: a foto precisa ir de novo.
-      .on(RoomEvent.Reconnected, () => {
-        showMe();
-        if (professor) board.resend();
-      })
+      .on(RoomEvent.Reconnected, () => showMe())
       .on(RoomEvent.TrackSubscribed, (track, pub, from) => {
         audio(track, pub, from, true);
         refresh();
@@ -418,10 +402,9 @@ export function useTurma(opts: TurmaOptions) {
       .on(RoomEvent.DataReceived, (bytes, from, _kind, topic) => {
         if (!from) return;
         try {
-          const raw = JSON.parse(new TextDecoder().decode(bytes)) as { selo?: unknown; para?: unknown; zera?: unknown; passos?: unknown } | null;
+          const raw = JSON.parse(new TextDecoder().decode(bytes)) as { selo?: unknown } | null;
           if (raw?.selo !== sealRef.current) return;
           if (topic === PHOTO_TOPIC && isProfessor(from)) return portrait(from.identity);
-          if (topic === MARK_TOPIC && isProfessor(from)) return board.receive(from.identity, room.localParticipant.identity, raw);
           if (topic === CHAT_TOPIC) chatArrived(from, raw);
         } catch {
           // mensagem inválida: ignorada
@@ -474,7 +457,6 @@ export function useTurma(opts: TurmaOptions) {
         entered.current = true;
         if (photo) keepPhoto(room.localParticipant.identity, photo);
         showMe();
-        if (professor) board.join(room, () => sealRef.current);
         refresh();
         const camera = stream.getVideoTracks()[0];
         // Quem desligou a câmera antes da queda volta com ela desligada.
@@ -511,7 +493,6 @@ export function useTurma(opts: TurmaOptions) {
       void recordingRef.current?.stop();
       recordingRef.current = null;
       if (timer) clearTimeout(timer);
-      board.leave(room);
       releaseScreen();
       void room.disconnect();
       worker.terminate();
@@ -519,7 +500,7 @@ export function useTurma(opts: TurmaOptions) {
       for (const link of photos.values()) URL.revokeObjectURL(link);
       photos.clear();
     };
-  }, [visit, url, token, professor, encryptionKey, stream, photo, patchFile, releaseScreen, received, board]);
+  }, [visit, url, token, professor, encryptionKey, stream, photo, patchFile, releaseScreen, received]);
 
   const toggleMic = useCallback(async () => {
     const room = roomRef.current;
@@ -774,7 +755,6 @@ export function useTurma(opts: TurmaOptions) {
             photo: m.photo ?? profiles.current.get(m.who),
           })),
         (identity) => profiles.current.get(identity),
-        board,
         monitorSize().height,
       );
       if (!rec) return;
@@ -786,7 +766,7 @@ export function useTurma(opts: TurmaOptions) {
     } finally {
       recordStarting.current = false;
     }
-  }, [board]);
+  }, []);
 
   // Fechar a aba no meio da gravação perderia o fim dela: o navegador pergunta antes.
   useEffect(() => {
@@ -814,7 +794,7 @@ export function useTurma(opts: TurmaOptions) {
     (window as unknown as Record<string, unknown>)["__turmaQA"] = { room: () => roomRef.current, startScreen, stopScreen };
   }, [startScreen, stopScreen]);
 
-  return { board, people, state, entered: entered.current, micsLocked, entryLocked, chatLocked, photoAt, takePhoto, recordingSince, record, stopRecording, messages, notice, setNotice, toggleMic, toggleCam, swapDevice, chooseSpeaker, speakerId, toggleHand, speakerOn, toggleSpeaker, startScreen, stopScreen, sendMessage, sendFile };
+  return { people, state, entered: entered.current, micsLocked, entryLocked, chatLocked, photoAt, takePhoto, recordingSince, record, stopRecording, messages, notice, setNotice, toggleMic, toggleCam, swapDevice, chooseSpeaker, speakerId, toggleHand, speakerOn, toggleSpeaker, startScreen, stopScreen, sendMessage, sendFile };
 }
 
 const monitorSize = () => screenCapture({ screen: screen.width, ratio: devicePixelRatio, inner: innerWidth, outer: outerWidth });
