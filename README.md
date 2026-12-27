@@ -125,10 +125,10 @@ Este é um web app de uso pessoal: o código é aberto para quem quiser implanta
   a bater no servidor no mesmo instante. A primeira ligação com o servidor de mídia tenta até 4 vezes. Recusa de verdade (senha errada, sala encerrada) volta na hora.
 - **Foto do grupo**: contagem de 3 segundos; cada aparelho fotografa a própria câmera em 720p e
   manda a foto cifrada ao admin, que recebe um JPG de até 5120 px de largura.
-- **Gravação no computador do admin**: em MP4, a 30 quadros por segundo, no Chrome ou no Edge. Em monitor maior
-  que 1080p o arquivo sai em 1440p, com a tela apresentada ponto por ponto, sem encolher; em monitor de 1080p, sai em 1080p. No Firefox sai em WebM e com menos quadros; o app avisa antes. Só o admin aparece: o que ele compartilha (guia, janela ou tela inteira) ocupa tudo, com a câmera dele num círculo no canto inferior
+- **Gravação no computador do admin**: 1080p a 30 quadros por segundo, em MP4, no
+  Chrome ou no Edge. No Firefox sai em WebM e com menos quadros; o app avisa antes. Só o admin aparece: o que ele compartilha (guia, janela ou tela inteira) ocupa tudo, com a câmera dele num círculo no canto inferior
   direito; sem apresentação, a câmera ocupa tudo. As vozes de todos entram, e as mensagens (dos convidados ao @admin e do admin) escritas depois do aviso passam como legenda, com o nome e a foto do convidado na hora do envio; fora isso, a imagem dos convidados não entra. Vai direto para o arquivo escolhido e é consolidada a cada 5 minutos; continua com o
-  admin em outra janela. Até 7,3 GB por hora em 1080p e 11 GB em 1440p, com muito movimento; bem menos com imagem parada. O arquivo sai com o índice completo: o player mostra a duração e deixa avançar.
+  admin em outra janela. Até 7,3 GB por hora com muito movimento; bem menos com imagem parada. O arquivo sai com o índice completo: o player mostra a duração e deixa avançar.
   Todos veem o aviso por 10 segundos, e um "gravando" discreto continua no topo. Nada vai para servidor.
 - **Capacidade medida** (`infra/oracle/carga-turma.sh`): na máquina gratuita pequena, 8 convidados
   e 2 admins com perda de 0,01%. O limite é a internet dela (50 Mbps); o servidor recusa a
@@ -262,8 +262,6 @@ primeiro deploy: até lá, quem chegar antes consegue entrar no painel.
 | `node scripts/e2e-ciclo.mjs` | Começo e fim: espera longa não cai, convidado atrasado conecta, encerrou = convidado na página inicial sem voltar à chamada |
 | `node scripts/e2e-turma.mjs` | **Aula real** (professora e 3 alunos): 38 checks — quem entra como quê, definição que chega, chave errada não abre nada, mutar todos e liberar um, aluno forçando microfone e tela por fora da página é recusado, quem foi mutado ou tirado não escapa recarregando, tela em 1080p, mensagens, encerramento |
 | `CANAL=chrome JANELA=1 node scripts/e2e-turma-midia.mjs` | **Entrada, mãos, foto e gravação**: 41 checks, conferindo os arquivos com o ffmpeg |
-| `npm run test:yuv` | Colagem do círculo e das legendas sobre o quadro da gravação, em Node puro: 9 checks |
-| `node scripts/turma-grava-tela.mjs` | **Gravação com tela de verdade**: 3 checks — linhas e quadros do arquivo, ritmo do convidado com e sem gravação (`MONITOR=1` para a tela inteira, `JANELA=1600,1000` para janela menor) |
 | `node scripts/turma-grava-escondida.mjs` | **Gravação com o professor em outra aba**: quadros, som e imagem parada no trecho escondido |
 | `node scripts/e2e-turma-celular.mjs` | **Celular do convidado e tela cheia**: 24 checks — em pé, deitado, com apresentação e em tela cheia, o admin é sempre a maior imagem |
 | `node scripts/e2e-painel.mjs` | **Painel**: 6 checks — Entrar abre a sala em outra aba, o ícone copia o link |

@@ -52,7 +52,7 @@ const ff = (cmd, args) => {
 /** ffmpeg fala pelo stderr. */
 const ffmpeg = (args) => ff(process.execPath, ["-e", "const r=require('child_process').spawnSync('ffmpeg',process.argv.slice(1),{encoding:'utf8'});console.log(r.stderr)", "--", ...args]);
 
-function inspect(file, label, minSeconds, lines = LINES) {
+function inspect(file, label, minSeconds) {
   const info = JSON.parse(ff("ffprobe", ["-v", "error", "-count_packets", "-show_entries", "stream=codec_type,codec_name,width,height,nb_read_packets:format=duration", "-of", "json", file]).replace(/^ERRO.*/s, "{}"));
   const video = info.streams?.find((s) => s.codec_type === "video");
   const sound = info.streams?.find((s) => s.codec_type === "audio");
@@ -74,7 +74,7 @@ function inspect(file, label, minSeconds, lines = LINES) {
   const quick = JSON.parse(ff("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type,nb_frames,bit_rate:format=duration", "-of", "json", file]).replace(/^ERRO.*/s, "{}"));
   if (video?.codec_name === "h264")
     check(`${label}: traz o índice (duração, quadros e taxa do áudio)`, Math.abs(Number(quick.format?.duration) - seconds) < 1 && quick.streams.every((s) => Number(s.nb_frames) > 0 && Number(s.bit_rate) > 0), JSON.stringify(quick));
-  check(`${label}: abre em ${lines}p com som`, video?.height === lines && loud > -50);
+  check(`${label}: abre em 1080p com som`, video?.height === 1080 && loud > -50);
   check(`${label}: tem a duração certa e não congela`, seconds >= minSeconds && fps >= 27 && pause < 1 && hole < 0.3 && moving >= 20 && frozen.length === 0, `${seconds}s ${fps}fps pausa ${pause} furo ${hole} ${moving} diferentes ${frozen}`);
 }
 
@@ -198,7 +198,7 @@ try {
   await prof.locator("[data-turma-screen] > video").waitFor({ timeout: 15000 });
   check("clique duplo começa uma gravação só", (await prof.evaluate(() => window.__escolhas)) === 1);
   const sending = await prof.evaluate(() => window.__turmaQA.room().localParticipant.getTrackPublication("camera").track.mediaStreamTrack.getSettings().height);
-  check("gravar não muda a câmera que vai aos convidados", sending === 720, String(sending));
+  check("gravar em 1080p não muda a câmera que vai aos convidados", sending === 720, String(sending));
   await a1.waitForTimeout(6000);
   const layer = await prof.evaluate(() => window.__turmaQA.room().localParticipant.getTrackPublication("screen_share").track.sender.getParameters().encodings[0]);
   check("com 3 convidados, a tela vai a 4 Mbps e 30 quadros", layer.maxBitrate === 4_000_000 && layer.maxFramerate === 30, JSON.stringify(layer));
@@ -247,7 +247,7 @@ try {
   await prof.getByRole("button", { name: "Encerrar a reunião" }).click();
   const last = join(OUT, "encerrada.bin");
   await (await dl).saveAs(last);
-  inspect(last, "Encerrar a reunião gravando", 4, 1080);
+  inspect(last, "Encerrar a reunião gravando", 4);
   check("e a aula encerra", await seen(a1.getByText("Reunião encerrada")));
   console.log("  arquivos em", OUT);
 } catch (err) {
