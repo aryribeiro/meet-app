@@ -1,6 +1,6 @@
 // Marcador de tela: o que vai pela rede e o que se aceita de fora.
 import { check, summary } from "./_helpers.mjs";
-import { apply, changes, grew, inkOf, moved, packets, parseSteps, pick, recordedScale, scaled } from "../src/lib/shared/marks.ts";
+import { apply, changes, grew, inkOf, mirrored, moved, packets, parseSteps, pick, recordedScale, scaled } from "../src/lib/shared/marks.ts";
 import { imageSize } from "../src/lib/shared/turma.ts";
 import { MarkBoard } from "../src/lib/client/markBoard.ts";
 
@@ -50,6 +50,7 @@ check("borda do círculo", pick([oval], 300, 100, 5) === oval && pick([oval], 50
 const line = mark("l", "line", [0, 0, 100, 100]);
 check("linha inclinada: perto sim, longe não", pick([line], 50, 52, 5) === line && !pick([line], 80, 20, 5));
 check("a de cima vem primeiro", pick([{ ...rect, id: "z", kind: "rectFull" }, text, { ...rect, kind: "rectFull" }], 200, 200, 0).id === "b");
+check("no espelho, a forma troca de lado, e ida e volta dá o mesmo", same(mirrored(rect).p, [1820, 100, 1420, 400]) && same(mirrored(text).p, [1710, 10, 200, 40]) && all.slice(1).every((m) => same(mirrored(mirrored(m)), m)));
 check("aumentar mantém o canto e a proporção", same(scaled(rect, 2).p, [100, 100, 900, 700]) && scaled(text, 2).width === 8 && same(scaled(pic, 0.5).p, [0, 0, 150, 100]));
 check("a tinta inclui a espessura e a ponta da seta", inkOf(rect).x === 96 && inkOf({ ...rect, kind: "arrow" }).x === 78);
 check("tela quase do tamanho do vídeo encolhe as marcações junto", recordedScale(2560, 1440, 2560, 1440) === 1 && recordedScale(1920, 1080, 2560, 1440) === 1 && Math.abs(recordedScale(2500, 1400, 2560, 1440) - 2500 / 2560) < 1e-9);

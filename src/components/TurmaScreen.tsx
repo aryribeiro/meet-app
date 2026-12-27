@@ -295,7 +295,20 @@ function Brief({ ms, children }: { ms: number; children: ReactNode }) {
   return on ? children : null;
 }
 
-function RecordingClock({ since }: { since: number }) {
+/** Cronômetro do admin: quanto tempo ele já falou. Só no aparelho dele; volta depois de uma queda ou de recarregar. */
+function useStopwatch(roomId: string) {
+  const key = `meet-cronometro-${roomId}`;
+  const [since, setSince] = useState(() => Number(sessionStorage.getItem(key)) || null);
+  const toggle = () => {
+    const next = since === null ? Date.now() : null;
+    if (next) sessionStorage.setItem(key, String(next));
+    else sessionStorage.removeItem(key);
+    setSince(next);
+  };
+  return { since, toggle };
+}
+
+function Elapsed({ since }: { since: number }) {
   const s = Math.max(0, Math.floor((useNow(true, 1000) - since) / 1000));
   const two = (n: number) => String(n).padStart(2, "0");
   return <>{s >= 3600 ? `${Math.floor(s / 3600)}:` : ""}{two(Math.floor(s / 60) % 60)}:{two(s % 60)}</>;
@@ -546,7 +559,7 @@ function Devices({ turma, stream, onClose }: { turma: ReturnType<typeof useTurma
   const change = (job: Promise<unknown>) => void job.finally(() => refresh((n) => n + 1));
   const camera = using("video");
   return (
-    <section aria-label="Câmera, microfone e som" className="mx-auto w-full max-w-sm space-y-3 rounded-xl border border-[color:var(--color-line)] bg-[color:var(--color-panel)] p-4 deitado:fixed deitado:inset-y-1 deitado:right-14 deitado:z-30 deitado:overflow-y-auto">
+    <section aria-label="Câmera, microfone e som" className="z-40 space-y-3 overflow-y-auto rounded-xl border border-[color:var(--color-line)] bg-[color:var(--color-panel)] p-4 shadow-xl max-sm:fixed max-sm:inset-x-3 max-sm:top-2 sm:absolute sm:bottom-full sm:right-0 sm:mb-2 sm:w-96 deitado:fixed deitado:inset-y-1 deitado:left-auto deitado:right-14 deitado:mb-0 deitado:w-96">
       <div className="flex items-center justify-between">
         <p className="font-semibold">Câmera, microfone e som</p>
         <button type="button" onClick={onClose} aria-label="Fechar" className="rounded-lg border border-[color:var(--color-line)] px-2 py-1 text-sm hover:bg-[color:var(--color-panel-2)]">
@@ -611,6 +624,7 @@ export function TurmaScreen({
   const recordingNow = people.some((p) => p.recording);
   const [copied, setCopied] = useState(false);
   const { full, controls, open: openFull, close: closeFull, wake } = useFullScreen();
+  const stopwatch = useStopwatch(roomId);
   const marker = useMarker(turma.board, professor, setNotice);
 
   const me = people.find((p) => p.me);
@@ -745,7 +759,7 @@ export function TurmaScreen({
             <span className="text-[color:var(--color-danger)]">●</span> Gravar
           </>
         ) : (
-          "■ Parar gravação"
+          "Parar"
         )
       }
       title={recordingSince === null ? "Gravar a reunião no meu computador" : "Parar de gravar"}
@@ -811,6 +825,11 @@ export function TurmaScreen({
       />
     </div>
   );
+  const timer = professor && stopwatch.since !== null && (
+    <span role="timer" aria-label="Cronômetro" className="font-semibold tabular-nums">
+      ⏱️ <Elapsed since={stopwatch.since} />
+    </span>
+  );
   const link = !turma.entered ? "Entrando…" : "Sua conexão caiu. Voltando para a reunião…";
   const note = "rounded-lg bg-[color:var(--color-panel)] px-4 py-2 text-sm deitado:py-1 deitado:text-xs";
 
@@ -841,6 +860,8 @@ export function TurmaScreen({
           <span className="text-[color:var(--color-warn)]">{link}</span>
         )}
         {professor && (
+          <div className="ml-auto flex items-center gap-3">
+          {timer}
           <button
             type="button"
             onClick={() =>
@@ -849,10 +870,11 @@ export function TurmaScreen({
                 setTimeout(() => setCopied(false), 2000);
               })
             }
-            className="ml-auto rounded-lg border border-[color:var(--color-line)] px-3 py-1 hover:bg-[color:var(--color-panel-2)]"
+            className="rounded-lg border border-[color:var(--color-line)] px-3 py-1 hover:bg-[color:var(--color-panel-2)]"
           >
             {copied ? "Copiado!" : "Copiar link dos convidados"}
           </button>
+          </div>
         )}
       </header>
 
@@ -868,9 +890,10 @@ export function TurmaScreen({
       {turma.state !== "connected" && (
         <p className={`${note} text-[color:var(--color-warn)] ${full ? "" : "hidden deitado:block"}`}>{link}</p>
       )}
+      {timer && <p className={`${note} ${full ? "" : "hidden deitado:block"}`}>{timer}</p>}
       {recordingSince !== null ? (
         <p role="status" className={note}>
-          <span className="text-[color:var(--color-danger)]">●</span> Gravando no seu computador <RecordingClock since={recordingSince} />
+          <span className="text-[color:var(--color-danger)]">●</span> Gravando no seu computador <Elapsed since={recordingSince} />
         </p>
       ) : (
         recordingNow && (
@@ -928,10 +951,9 @@ export function TurmaScreen({
             <div key={p.id} className={full ? "h-full min-h-0 w-full min-w-0" : STAGE}>
               <PersonTile
                 p={p}
-                // Marcando, vejo minha câmera como os outros: espelhada, o traço cairia do lado contrário para eles.
-                mirror={mirror && !marker.open}
+                mirror={mirror}
                 big
-                marks={me && <MarkSheet board={turma.board} me={me.id} who={p.id} marker={p.me && marker.open ? marker : undefined} />}
+                marks={me && <MarkSheet board={turma.board} me={me.id} who={p.id} flip={p.me && mirror} marker={p.me && marker.open ? marker : undefined} />}
                 fill={full}
                 {...(i === 0 ? { onLines: setLines, actions: <StageCorner lines={p.camera ? lines : 0} hands={hands} /> } : {})}
               />
@@ -1036,15 +1058,22 @@ export function TurmaScreen({
           </RoundButton>
         )}
         {recordButton}
-        <RoundButton title="Câmera, microfone e som" onClick={() => setShowDevices(!showDevices)}>
-          ⚙️
-        </RoundButton>
+        {professor && (
+          <RoundButton title={stopwatch.since === null ? "Iniciar o cronômetro" : "Parar e zerar o cronômetro"} onClick={stopwatch.toggle}>
+            <span className="text-base font-bold">C</span>
+          </RoundButton>
+        )}
+        {/* Abre para cima, por cima do vídeo: embaixo, criava barra de rolagem. */}
+        <div className="relative max-sm:static deitado:contents">
+          <RoundButton title="Câmera, microfone e som" onClick={() => setShowDevices(!showDevices)}>
+            ⚙️
+          </RoundButton>
+          {showDevices && <Devices turma={turma} stream={profile.stream} onClose={() => setShowDevices(false)} />}
+        </div>
         <RoundButton danger title={professor ? "Encerrar a reunião" : "Sair da reunião"} onClick={() => void leave()}>
           📞
         </RoundButton>
       </nav>
-
-      {showDevices && !full && <Devices turma={turma} stream={profile.stream} onClose={() => setShowDevices(false)} />}
 
       {showClass && (
         <section
