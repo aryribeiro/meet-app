@@ -13,7 +13,6 @@ import { captionText, useTurma, type TurmaMessage, type TurmaPerson } from "@/li
 import { fetchRetry } from "@/lib/client/retry";
 import { canRecord } from "@/lib/client/turmaMedia";
 import { CamIcon } from "@/components/CamIcon";
-import { MarkSheet, MarkerMenu, MenuIcon, useMarker } from "@/components/Marker";
 import { DevicePicker } from "@/components/DevicePicker";
 import { listDevices } from "@/lib/client/media";
 import { FileBody, useFileTray } from "@/components/ChatFiles";
@@ -104,7 +103,6 @@ function PersonTile({
   fill = false,
   round = false,
   actions,
-  marks,
   onLines,
 }: {
   p: TurmaPerson;
@@ -115,8 +113,6 @@ function PersonTile({
   /** Círculo só com a imagem: o nome já está em outro lugar. */
   round?: boolean;
   actions?: ReactNode;
-  /** Marcador de tela, por cima da imagem. */
-  marks?: ReactNode;
   onLines?: (lines: number) => void;
 }) {
   const [frozen, setFrozen] = useState(false);
@@ -158,12 +154,6 @@ function PersonTile({
         <span className="absolute left-1 top-1 rounded bg-black/70 px-1.5 text-lg" title="Mão levantada">
           ✋
         </span>
-      )}
-      {/* Mesma área da imagem: em tela cheia, a janela pode não ser 16:9. */}
-      {marks && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center [container-type:size]">
-          <div className="pointer-events-auto relative aspect-video w-[min(100cqw,calc(100cqh*16/9))]">{marks}</div>
-        </div>
       )}
       {actions}
     </div>
@@ -611,7 +601,6 @@ export function TurmaScreen({
   const recordingNow = people.some((p) => p.recording);
   const [copied, setCopied] = useState(false);
   const { full, controls, open: openFull, close: closeFull, wake } = useFullScreen();
-  const marker = useMarker(turma.board, professor, setNotice);
 
   const me = people.find((p) => p.me);
   const professors = people.filter((p) => p.professor);
@@ -705,11 +694,6 @@ export function TurmaScreen({
       </div>
     );
 
-  const markButton = professor && (
-    <RoundButton title={marker.open ? "Fechar o marcador e apagar tudo (Alt+M)" : "Marcar a tela (Alt+M)"} disabled={turma.state !== "connected" && !marker.open} onClick={marker.toggle}>
-      <MenuIcon />
-    </RoundButton>
-  );
   const micButton = (
     <RoundButton
       on={Boolean(me?.micOn)}
@@ -921,17 +905,14 @@ export function TurmaScreen({
                 <PersonTile key={p.id} p={p} mirror={mirror} round />
               ))}
             </div>
-            {me && <MarkSheet board={turma.board} me={me.id} marker={marker.open ? marker : undefined} />}
           </div>
         ) : professors.length > 0 ? (
           professors.map((p, i) => (
             <div key={p.id} className={full ? "h-full min-h-0 w-full min-w-0" : STAGE}>
               <PersonTile
                 p={p}
-                // Marcando, vejo minha câmera como os outros: espelhada, o traço cairia do lado contrário para eles.
-                mirror={mirror && !marker.open}
+                mirror={mirror}
                 big
-                marks={me && <MarkSheet board={turma.board} me={me.id} who={p.id} marker={p.me && marker.open ? marker : undefined} />}
                 fill={full}
                 {...(i === 0 ? { onLines: setLines, actions: <StageCorner lines={p.camera ? lines : 0} hands={hands} /> } : {})}
               />
@@ -949,10 +930,9 @@ export function TurmaScreen({
         <div
           data-turma-full-controls
           className={`fixed ${showChat ? "top-4" : "bottom-10"} left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-full bg-black/60 px-3 py-2 ring-1 ring-white/20 transition ${
-            controls && !marker.drawing ? "" : "pointer-events-none opacity-0"
+            controls ? "" : "pointer-events-none opacity-0"
           }`}
         >
-          {markButton}
           {micButton}
           {camButton}
           {speakerButton}
@@ -965,14 +945,11 @@ export function TurmaScreen({
         </div>
       )}
 
-      {marker.open && <MarkerMenu marker={marker} full={full} />}
-
       <nav
         aria-label="Controles"
         hidden={full}
         className="flex flex-wrap items-center justify-center gap-2 [&[hidden]]:hidden deitado:fixed deitado:inset-y-1 deitado:right-1 deitado:z-30 deitado:flex-col deitado:flex-nowrap deitado:justify-center-safe deitado:gap-0.5 deitado:overflow-y-auto"
       >
-        {markButton}
         {micButton}
         {camButton}
         {speakerButton}
