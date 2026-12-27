@@ -2,6 +2,11 @@
 
 /* Celular deitado: pouca altura, a imagem principal vem primeiro. */
 @custom-variant deitado (@media (orientation: landscape) and (max-height: 500px));
+/* Computador: com espaço, os avisos cabem entre o logo e o link; sem espaço, ficam por cima do vídeo. */
+@custom-variant largo (@media (min-width: 1000px) and (min-height: 840px));
+@custom-variant medio (@media (min-width: 640px) and (max-width: 999.98px) and (min-height: 501px), @media (min-width: 1000px) and (min-height: 501px) and (max-height: 839.98px));
+/* Altura para o menu do marcador ficar encostado no vídeo. */
+@custom-variant folga (@media (min-width: 640px) and (min-height: 640px));
 
 @theme {
   --color-ink: #e8ecf1;

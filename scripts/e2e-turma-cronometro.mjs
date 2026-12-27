@@ -51,13 +51,33 @@ try {
   check("convidado não vê o botão nem o tempo", (await ana.getByRole("timer").count()) === 0 && (await ana.getByRole("button", { name: /cronômetro/ }).count()) === 0);
 
   await admin.evaluate(() => (window.showSaveFilePicker = async (o) => (await navigator.storage.getDirectory()).getFileHandle(o.suggestedName, { create: true })));
+  const stage = () => box(admin.locator('[aria-label="Palco"] [data-turma-tile]'));
+  const free = await stage();
   await button(admin, "Gravar a reunião no meu computador").click();
   await button(admin, "Parar de gravar").waitFor({ timeout: 15000 });
+  const near = await stage();
+  check("o aviso de gravação não empurra nem encolhe o vídeo", free.y === near.y && free.width === near.width, JSON.stringify([free, near]));
   const stop = await button(admin, "Parar de gravar").innerText();
   check('gravando, o botão diz só "Parar"', stop.trim() === "Parar", stop);
   const row = await admin.getByRole("navigation", { name: "Controles" }).getByRole("button").evaluateAll((l) => new Set(l.map((b) => Math.round(b.getBoundingClientRect().top))).size);
   check("todos os botões numa linha só", row === 1, `${row} linhas`);
   await admin.screenshot({ path: join(OUT, "cronometro.png") });
+  // Avisos no meio do topo (ou sobre o vídeo, sem espaço) e marcador encostado no vídeo, sem cobrir botão.
+  const over = (a, b) => a.x < b.x + b.width - 1 && b.x < a.x + a.width - 1 && a.y < b.y + b.height - 1 && b.y < a.y + a.height - 1;
+  await button(admin, "Marcar a tela (Alt+M)").click();
+  for (const [w, h] of [[2560, 1300], [2048, 1018], [1920, 950], [1440, 900], [1366, 650], [1280, 800], [800, 900]]) {
+    await admin.setViewportSize({ width: w, height: h });
+    await admin.waitForTimeout(400);
+    const [v, pill, menu, copy, left] = [await stage(), await box(admin.getByText("Gravando no seu computador")), await box(admin.locator("[data-turma-marker]")), await box(button(admin, "Copiar link dos convidados")), await box(admin.locator("[data-turma-count]"))];
+    const keys = await admin.getByRole("navigation", { name: "Controles" }).getByRole("button").evaluateAll((l) => l.map((b) => b.getBoundingClientRect().toJSON()));
+    const all = JSON.stringify({ v, pill, menu, copy, left });
+    const roomy = w >= 1000 && h >= 840;
+    check(`${w}x${h}: aviso no meio${roomy ? ", na linha do logo" : ""}, sem cobrir nada do topo`, Math.abs(pill.x + pill.width / 2 - v.x - v.width / 2) < 40 && !over(pill, copy) && !over(pill, left) && pill.height < 40 && (!roomy || pill.y + pill.height <= v.y + 2), all);
+    check(`${w}x${h}: marcador junto do vídeo, inteiro na janela e sem cobrir botão`, menu.x >= 0 && menu.y >= 0 && menu.y + menu.height <= h && (v.x < 183 || Math.abs(v.x - menu.x - menu.width - 6) < 2) && !keys.some((k) => over(menu, k)), all);
+    await admin.screenshot({ path: join(OUT, `posicao-${w}.png`) });
+  }
+  await admin.setViewportSize({ width: 1280, height: 800 });
+  await button(admin, "Fechar o marcador e apagar tudo (Alt+M)").click();
   await button(admin, "Parar de gravar").click();
   await admin.getByText("Gravação salva").waitFor({ timeout: 15000 });
 

@@ -269,7 +269,7 @@ primeiro deploy: até lá, quem chegar antes consegue entrar no painel.
 | `CANAL=chrome JANELA=1 node scripts/e2e-turma-midia.mjs` | **Entrada, mãos, foto e gravação**: 42 checks, conferindo os arquivos com o ffmpeg |
 | `npm run test:marks` | Marcador, em Node puro: 26 checks — o que vai pela rede, o que se recusa, geometria |
 | `node scripts/e2e-turma-marcador.mjs` | **Marcador de tela**: 34 checks — mesmo lugar em telas diferentes, quem chega depois, colar, gravação, queda, fechar apaga, convidado não desenha (precisa do ffmpeg) |
-| `node scripts/e2e-turma-cronometro.mjs` | **Cronômetro do admin**: 12 checks — só ele vê, topo, tela cheia, recarregar, parar; botão "Parar" da gravação |
+| `node scripts/e2e-turma-cronometro.mjs` | **Cronômetro do admin e posições**: 27 checks — só ele vê, topo, tela cheia, recarregar, parar; aviso de gravação e marcador no lugar em 7 tamanhos de janela; botão "Parar" da gravação |
 | `npm run test:yuv` | Colagem do círculo e das legendas sobre o quadro da gravação, em Node puro: 9 checks |
 | `node scripts/turma-grava-tela.mjs` | **Gravação com tela de verdade**: 3 checks — linhas e quadros do arquivo, ritmo do convidado com e sem gravação (`MONITOR=1` para a tela inteira, `JANELA=1600,1000` para janela menor) |
 | `node scripts/turma-grava-escondida.mjs` | **Gravação com o professor em outra aba**: quadros, som e imagem parada no trecho escondido |

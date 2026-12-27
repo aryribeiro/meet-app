@@ -831,7 +831,7 @@ export function TurmaScreen({
     </span>
   );
   const link = !turma.entered ? "Entrando…" : "Sua conexão caiu. Voltando para a reunião…";
-  const note = "rounded-lg bg-[color:var(--color-panel)] px-4 py-2 text-sm deitado:py-1 deitado:text-xs";
+  const note = "rounded-lg bg-[color:var(--color-panel)] px-4 py-1.5 text-sm deitado:py-1 deitado:text-xs";
 
   return (
     <main
@@ -840,11 +840,14 @@ export function TurmaScreen({
       onPointerMove={wake}
       onPointerDown={wake}
       className="mx-auto flex min-h-dvh w-full max-w-[1600px] flex-col gap-3 p-3 deitado:gap-1 deitado:p-1 deitado:pr-14"
+      style={{ "--n": presenter?.screen ? 1 : Math.max(1, professors.length), "--mais": `${side ? 18.75 : presenter?.screen ? 0 : 0.75 * Math.max(0, professors.length - 1)}rem` } as CSSProperties}
     >
       <header
-        className={`flex flex-wrap items-center gap-x-4 gap-y-1 text-sm deitado:order-last ${TOP}`}
-        style={{ "--n": presenter?.screen ? 1 : Math.max(1, professors.length), "--mais": `${side ? 18.75 : presenter?.screen ? 0 : 0.75 * Math.max(0, professors.length - 1)}rem` } as CSSProperties}
+        className={`relative flex flex-wrap items-center gap-x-4 gap-y-1 text-sm deitado:order-last ${
+          professor ? "largo:grid-cols-[minmax(max-content,1fr)_minmax(0,30rem)_minmax(max-content,1fr)]" : "largo:grid-cols-[minmax(max-content,1fr)_minmax(0,44rem)_1fr]"
+        } largo:grid ${TOP}`}
       >
+        <div className="flex flex-wrap items-center gap-x-4">
         <h1 className="text-xl font-bold">🎥 Meet App!</h1>
         <span data-turma-count={people.length} className="text-[color:var(--color-ink-dim)]">
           {students.length} {students.length === 1 ? "convidado" : "convidados"}
@@ -856,9 +859,46 @@ export function TurmaScreen({
             </span>
           )}
         </span>
+        </div>
+        {/* Os avisos nunca empurram o vídeo: no meio do topo ou, sem espaço, por cima do palco. No celular em pé, embaixo do topo. */}
+        <div
+          className={
+            full
+              ? "pointer-events-none fixed left-2 top-2 z-50 flex max-w-[60vw] flex-col items-start gap-1 opacity-90"
+              : "pointer-events-none z-20 flex flex-col items-center gap-1 max-sm:order-last max-sm:basis-full max-sm:empty:hidden medio:absolute medio:inset-x-2 medio:top-full medio:mt-5 medio:opacity-90 largo:relative largo:h-0 largo:-translate-y-4 deitado:fixed deitado:left-2 deitado:top-2 deitado:max-w-[55vw] deitado:items-start deitado:opacity-90"
+          }
+        >
         {turma.state !== "connected" && (
-          <span className="text-[color:var(--color-warn)]">{link}</span>
+          <p className={`${note} text-[color:var(--color-warn)]`}>{link}</p>
         )}
+        {timer && <p className={`${note} ${full ? "" : "hidden deitado:block"}`}>{timer}</p>}
+        {recordingSince !== null ? (
+          <p role="status" className={note}>
+            <span className="text-[color:var(--color-danger)]">●</span> Gravando no seu computador <Elapsed since={recordingSince} />
+          </p>
+        ) : (
+          recordingNow && (
+            <Brief ms={10_000}>
+              <p role="status" data-turma-recording-notice className={note}>
+                <span className="text-[color:var(--color-danger)]">●</span> Esta reunião está sendo gravada pelo admin. Sua voz entra. Se você
+                escrever ao @admin, entram também a mensagem, seu nome e uma foto sua tirada nessa hora.
+              </p>
+            </Brief>
+          )
+        )}
+        {notice && (
+          <p role="status" className={`${note} text-[color:var(--color-warn)]`}>
+            {notice}
+          </p>
+        )}
+        {!professor && me && (micsLocked || !me.micAllowed) && (
+          <p role="status" data-turma-locked className={note}>
+            {me.micAllowed
+              ? "O admin liberou o seu microfone: pode falar."
+              : `O admin desligou ${micsLocked ? "os microfones" : "o seu microfone"}. Levante a mão ✋ para falar.`}
+          </p>
+        )}
+        </div>
         {professor && (
           <div className="ml-auto flex items-center gap-3">
           {timer}
@@ -879,45 +919,6 @@ export function TurmaScreen({
       </header>
 
       {turma.photoAt !== null && <PhotoCountdown at={turma.photoAt} />}
-      {/* Em tela cheia e no celular deitado os avisos ficam por cima do palco, sem encolhê-lo. */}
-      <div
-        className={
-          full
-            ? "pointer-events-none fixed left-2 top-2 z-50 flex max-w-[60vw] flex-col items-start gap-1 opacity-90"
-            : "contents deitado:pointer-events-none deitado:fixed deitado:left-2 deitado:top-2 deitado:z-20 deitado:flex deitado:max-w-[55vw] deitado:flex-col deitado:items-start deitado:gap-1 deitado:opacity-90"
-        }
-      >
-      {turma.state !== "connected" && (
-        <p className={`${note} text-[color:var(--color-warn)] ${full ? "" : "hidden deitado:block"}`}>{link}</p>
-      )}
-      {timer && <p className={`${note} ${full ? "" : "hidden deitado:block"}`}>{timer}</p>}
-      {recordingSince !== null ? (
-        <p role="status" className={note}>
-          <span className="text-[color:var(--color-danger)]">●</span> Gravando no seu computador <Elapsed since={recordingSince} />
-        </p>
-      ) : (
-        recordingNow && (
-          <Brief ms={10_000}>
-            <p role="status" data-turma-recording-notice className={note}>
-              <span className="text-[color:var(--color-danger)]">●</span> Esta reunião está sendo gravada pelo admin. Sua voz entra. Se você
-              escrever ao @admin, entram também a mensagem, seu nome e uma foto sua tirada nessa hora.
-            </p>
-          </Brief>
-        )
-      )}
-      {notice && (
-        <p role="status" className={`${note} text-[color:var(--color-warn)]`}>
-          {notice}
-        </p>
-      )}
-      {!professor && me && (micsLocked || !me.micAllowed) && (
-        <p role="status" data-turma-locked className={note}>
-          {me.micAllowed
-            ? "O admin liberou o seu microfone: pode falar."
-            : `O admin desligou ${micsLocked ? "os microfones" : "o seu microfone"}. Levante a mão ✋ para falar.`}
-        </p>
-      )}
-      </div>
 
       <section
         aria-label="Palco"
@@ -987,8 +988,13 @@ export function TurmaScreen({
         </div>
       )}
 
-      {marker.open && <MarkerMenu marker={marker} full={full} />}
-
+      <div className="relative deitado:contents">
+      {/* Linha sem altura, na largura do palco: o menu do marcador se encosta nela. */}
+      {marker.open && (
+        <div className={`max-sm:mb-3 sm:absolute sm:inset-x-0 sm:top-0 ${TOP}`}>
+          <MarkerMenu marker={marker} full={full} />
+        </div>
+      )}
       <nav
         aria-label="Controles"
         hidden={full}
@@ -1074,6 +1080,7 @@ export function TurmaScreen({
           📞
         </RoundButton>
       </nav>
+      </div>
 
       {showClass && (
         <section

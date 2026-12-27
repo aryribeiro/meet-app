@@ -359,6 +359,13 @@ export const MenuIcon = () => (
   </Icon>
 );
 
+/**
+ * Encostado na borda esquerda do palco (o pai tem a largura dele). Sem margem na janela, entra no vídeo o que faltar.
+ * Desce até o pé dos botões quando nem o menu nem os botões se cobrem; senão termina junto com o vídeo.
+ */
+const BESIDE =
+  "folga:absolute folga:top-auto folga:bottom-0 folga:translate-y-0 folga:left-[max(-165px,calc((100%-100vw)/2+12px))] folga:mb-[clamp(-48px,max(calc((183px-(100vw-100%)/2)*999),calc((1240px-100%)*999)),12px)]";
+
 export function MarkerMenu({ marker, full }: { marker: Marker; full: boolean }) {
   const { board, tool, choose, color, setColor, paint, width, setWidth, selected } = marker;
   useSyncExternalStore(board.subscribe, board.current, board.current);
@@ -393,7 +400,7 @@ export function MarkerMenu({ marker, full }: { marker: Marker; full: boolean }) 
     <section
       aria-label="Marcador de tela"
       data-turma-marker
-      className={`${full ? "fixed" : "fixed max-sm:static max-sm:mx-auto max-sm:translate-y-0"} left-3 top-1/2 z-50 flex max-h-[calc(100dvh-0.5rem)] w-fit -translate-y-1/2 flex-col gap-2 overflow-y-auto rounded-[20px] border border-slate-200 bg-white p-2.5 shadow-xl deitado:left-1`}
+      className={`fixed left-3 top-1/2 z-50 flex max-h-[calc(100dvh-0.5rem)] w-fit -translate-y-1/2 ${full ? "" : `max-sm:static max-sm:mx-auto max-sm:translate-y-0 ${BESIDE}`} flex-col gap-2 overflow-y-auto rounded-[20px] border border-slate-200 bg-white p-2.5 shadow-xl deitado:left-1`}
     >
       <div className={`grid grid-cols-3 gap-1.5 ${full ? "" : "max-sm:grid-cols-7"}`}>
         <label title="Cor" className="relative size-[38px] cursor-pointer overflow-hidden rounded-[10px] border border-slate-300">
