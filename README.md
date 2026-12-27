@@ -1,388 +1,532 @@
-<img width="1319" height="593" alt="meetapp" src="https://github.com/user-attachments/assets/1c73d93a-eadc-425d-86ca-3b81f5b7fc3a" />
+<img width="1319" height="593" alt="Tela do Meet App!" src="https://github.com/user-attachments/assets/1c73d93a-eadc-425d-86ca-3b81f5b7fc3a" />
 
 # 🎥 Meet App!
 
-**Conversa Privada a Dois** — chamadas de vídeo e voz entre **duas pessoas**, com
-privacidade real: a mídia vai ponta a ponta (WebRTC P2P, SRTP/DTLS) e **nunca passa
-pelo servidor**. A sinalização é uma caixa de correio efêmera no Turso (libSQL)
-consultada por polling HTTP — sem WebSocket, sem serviços de sinalização de
-terceiros, custo zero (Vercel Hobby + Turso free + relay próprio na Oracle Cloud Always Free).
+**Videochamada no navegador, a dois ou em grupo, com servidores próprios e criptografia de ponta a ponta.**
 
-Produção: **https://meet2026.vercel.app** · Versão atual: **v1.16.0** (histórico em
-[Releases](https://github.com/aryribeiro/meet-app/releases)).
+O convidado abre o link, digita o nome e entra: sem instalar nada e sem criar conta. Quem conduz a
+reunião apresenta a tela, risca por cima dela, grava em MP4 no próprio computador e controla
+microfones, mensagens e entrada.
 
-Validado em campo pelo autor: PC cabeado (fibra com CGNAT) ↔ celular 5G via relay,
-720p estável nos dois lados; chat, arquivos, apresentação de tela e tela cheia
-testados entre PC e celular (setembro/2026).
+O projeto inteiro roda em planos gratuitos: Vercel, Turso e duas máquinas Always Free da Oracle Cloud.
 
-Este é um web app de uso pessoal: o código é aberto para quem quiser implantar a
-**própria** instância na própria conta (Vercel + Turso + um TURN).
+🔗 **No ar:** [meet2026.vercel.app](https://meet2026.vercel.app) · 📦 **Versões:** [Releases](https://github.com/aryribeiro/meet-app/releases) · 🔐 **Privacidade:** [em linguagem simples](https://meet2026.vercel.app/privacidade)
 
-## Funcionalidades
+> No site acima, só o administrador cria reuniões. O código é aberto: para criar as suas, siga
+> [Instale o seu](#instale-o-seu).
 
-### A chamada
+## Sumário
 
-- **Salas 1:1 efêmeras** — criadas só pelo operador no painel `/painel`; link do
-  anfitrião com token no fragmento (`#k=`, fora de logs) + link limpo do convidado;
-  senha de sala opcional (PBKDF2); vaga única atômica (3º participante rejeitado);
-  o convite vale 1 hora sem ninguém entrar; depois que o convidado entra, a sala só
-  termina quando alguém encerra ou fecha a página (teto de 24 h); aí o link morre e o convidado volta à página inicial.
-- **Código de segurança (SAS)** — 6 dígitos derivados dos fingerprints DTLS
-  (ordem canônica), lidos em voz alta pelos dois lados: prova de que nem o
-  operador do serviço consegue interceptar a chamada.
-- **Perfil pré-reunião** — nome + foto opcional; trafegam **só pelo DataChannel**
-  (nunca sobem ao servidor). A foto é o fallback do vídeo.
-- **Controles independentes** — mute do próprio mic, mute do som recebido,
-  câmera on/off, encerrar. Ao encerrar (ou quando a sala expira ou a conexão
-  falha), câmera e microfone **desligam na hora**, nos dois lados.
-- **Seleção de câmera e microfone** — na pré-chamada e durante a reunião (painel
-  ⚙️), com troca a quente via `replaceTrack` sem derrubar a chamada.
-- **Sua imagem do jeito que o outro vê** — a prévia local não é espelhada por
-  padrão (textos e logos saem certos na gravação de tela). Quem preferir se ver
-  como num espelho liga "Espelhar minha imagem" na pré-chamada ou no ⚙️; a
-  escolha fica lembrada no navegador. O vídeo enviado **nunca** é espelhado.
+- [Os dois modos](#os-dois-modos)
+- [Como usar](#como-usar): [administrador](#para-o-administrador) · [convidado](#para-o-convidado) · [atalhos](#atalhos-de-teclado)
+- [Tudo o que ele faz](#tudo-o-que-ele-faz)
+- [Como funciona por dentro](#como-funciona-por-dentro)
+- [As duas máquinas da Oracle](#as-duas-máquinas-da-oracle)
+- [Instale o seu](#instale-o-seu)
+- [Segurança e privacidade](#segurança-e-privacidade)
+- [Limites conhecidos](#limites-conhecidos)
+- [Testes](#testes)
+- [Estrutura do código](#estrutura-do-código)
+- [Licença e autor](#licença-e-autor)
 
-### O palco
+## Os dois modos
 
-- **Palco 50/50 (estilo estúdio)** — dois tiles 16:9 do mesmo tamanho, lado a
-  lado, centralizados sob o título (largura máxima 1280 px), sem esticar o vídeo
-  para a janela inteira: cada quadro é exibido perto do tamanho em que foi
-  capturado, o que gravações precisam. No celular em pé os tiles empilham.
-  Quadro em pé (celular na vertical) aparece inteiro, com barras laterais,
-  nunca cortado.
-- **Apresentar a tela** — botão 🖥️ (onde o navegador oferece captura de tela):
-  a tela aparece grande para o outro lado e as duas câmeras encolhem para uma
-  fileira embaixo, como no Google Meet; parar (pelo botão ou pelo próprio
-  navegador) devolve o palco 50/50. A tela nunca perde resolução na escada de
-  qualidade, só bitrate. **Com som:** no Chrome e no Edge do computador,
-  marque a opção de compartilhar áudio ao escolher a aba, a janela ou a tela;
-  o quadro de quem apresenta diz se está indo com ou sem som.
-- **Tela cheia** — botão ⛶: só o palco, cobrindo a janela inteira, em PC,
-  Android e iPhone (é um modo do próprio app; onde o navegador permite, entra
-  também na tela cheia nativa). Com apresentação, a tela fica grande em cima e
-  as câmeras embaixo. Chat e arquivos ficam de fora até sair por ESC, pelo X ou
-  pelo navegador. Microfone, câmera e encerrar seguem à mão, sobrepostos: no PC
-  somem após 3 s parados; no celular ficam escondidos até um toque no palco.
+O administrador escolhe o modo ao criar a reunião.
 
-### Modo grupo (evento, reunião ou aula)
+| | 👥 Conversa a dois | 📣 Evento / Reunião / Aula |
+|---|---|---|
+| Pessoas | 2 | até 10, com 1 ou 2 administradores |
+| Caminho da imagem e do som | direto entre os dois aparelhos; se a rede impedir, por um retransmissor próprio | pelo servidor de mídia próprio |
+| Criptografia de ponta a ponta | sim, com código de segurança de 6 dígitos | sim, com a chave dentro do link |
+| Câmera | até 1080p a 30 quadros por segundo | administrador em 720p, convidado em 360p |
+| Tela apresentada | até 1080p, pelos dois lados | até 1080p para os convidados, só pelo administrador |
+| Gravação, marcador, legendas, foto do grupo, cronômetro | não | sim |
+| Mensagens e arquivos | sim | sim |
 
-- **Outro modo no mesmo app**: admin (ou dois, com o mesmo link) e convidados. A conversa a
-  dois não mudou e não passa por aqui.
-- **Servidor de mídia próprio**: [LiveKit](https://livekit.io) na Oracle Cloud Always Free, com
-  certificado do Let's Encrypt para o número IP (não precisa de domínio).
-- **Ponta a ponta**: voz, imagem, tela e mensagens são cifradas no navegador com a chave que
-  está no link, depois do `#`. O servidor repassa sem conseguir abrir; com a chave errada
-  chegam dados e nenhum quadro.
-- **Miniaturas nítidas**: cada câmera sai em duas ou três definições, e o servidor manda a do
-  tamanho em que a imagem aparece. Miniatura fora da tela não é enviada.
-- **Mutar um convidado**: botão sempre à vista no canto da miniatura. Cala só quem faz ruído; a pessoa
-  é avisada e continua podendo levantar a mão.
-- **Regras no servidor, não na tela**: "Mutar todos", liberar um convidado e tirar da reunião valem
-  mesmo que o convidado mexa no navegador. Convidado entra calado e não apresenta tela. Recarregar a
-  página não desfaz a decisão do admin; trocar de navegador ou usar janela anônima, sim,
-  porque o link da reunião é aberto. Ninguém se passa por admin: "Admin:" é escrito pelo
-  app, e some do nome de quem tentar digitá-lo.
-- **Trancar a entrada**: ninguém novo entra, nem quem foi tirado e tenta por outro navegador.
-  Quem já entrou de verdade pode voltar; pedir a entrada e guardá-la não reserva vaga.
-- **Celular deitado**: o admin (ou a tela que ele apresenta) ocupa a altura toda, com os botões ao
-  lado e os convidados abaixo, rolando.
-- **Webcam na apresentação**: quem apresenta aparece num círculo dentro da tela, no canto inferior direito,
-  igual para todos e na gravação. O círculo mostra o centro da câmera.
-- **Tela apresentada**: quem apresenta vê a própria tela no tamanho real, até 1440p; aos convidados
-  vai até 1080p. Com até 3 pessoas assistindo, até 8 Mbps a 30 quadros por segundo, na frente da
-  câmera. Se a internet de quem apresenta não levar 1080p em movimento, vai a 720p e volta quando a tela para
-  ou sobra folga. Com mais gente, a internet do servidor é repartida, até 1,5 Mbps a 15 quadros com a sala cheia.
-- **Caixa de som do admin** (🔊): silencia o que ele ouve da reunião, só no aparelho dele. A gravação continua
-  com as vozes dos convidados.
-- **Cronômetro do admin** (C, ao lado da engrenagem): conta o tempo no topo, ou no canto da tela cheia. Só o admin vê;
-  continua depois de uma queda ou de recarregar a página. Outro clique para e zera.
-- **Tela cheia para todos** (⛶): a apresentação ou a câmera do admin inteira, sem cortes; ao toque
-  aparecem microfone, saída e, para o convidado, a mão; para o admin, o Gravar. No Android o celular vira sozinho; no iPhone, quem
-  vira é a pessoa.
-- **Mensagens por cima do palco**: painel translúcido no rodapé, também em tela cheia, sem encolher
-  a imagem nem cobrir a webcam. Para quem apresenta, vira coluna à direita. No celular em pé, abaixo do palco.
-- **@admin**: o admin só recebe dos convidados as mensagens e os arquivos marcados com @admin (há um botão ao
-  lado do campo). Sem a marca, são enviados só aos outros convidados, e quem escreveu é avisado. O que o admin escreve vai para todos.
-- **Mensagens como legendas**: com o painel escondido, o que os convidados escrevem ao @admin passa no rodapé do
-  admin com o nome e uma foto de quem escreveu, tirada da câmera dele na hora do envio, e some sozinho (5 a 15 segundos, conforme o tamanho;
-  até 2 por vez, as outras esperam). A letra e a foto crescem com o palco, para ler de longe; no vídeo gravado cabem 3. O convidado vê assim só o que o admin escreve. Clicar abre o painel para responder.
-- **Travar o chat**: um botão do admin fecha as mensagens e os arquivos dos convidados, e o mesmo botão
-  libera. Todos continuam lendo, e o admin continua escrevendo. Quem mexer no próprio navegador para
-  escrever mesmo assim não aparece para ninguém: quem recebe descarta.
-- **Arquivos nas mensagens**: 📎 ou Ctrl+V, até 20 MB, para todos que estão na reunião. Vão cifrados;
-  o servidor só repassa, no ritmo que não atrapalha a imagem. Os mais antigos são soltos depois de 200 MB.
-- **Mãos levantadas**: o total aparece no canto do palco, abaixo da definição da imagem.
-- **Ligar, desligar e trocar a câmera no grupo**: cada um controla a sua, ao lado do microfone. Desligada, a luz apaga e no lugar
-  fica a foto de perfil ou a inicial do nome, também na gravação; depois de uma queda, continua desligada. A engrenagem troca câmera,
-  microfone e saída de som (esta, só onde o navegador deixa escolher) sem sair da reunião.
-- **Marcador de tela do admin** (☰, antes do microfone, ou Alt+M): pincel, marca-texto, borracha, texto, formas, seta, laser e
-  imagem, por cima da apresentação ou da câmera dele. Ctrl+Z desfaz, Ctrl+Y refaz e Ctrl+V cola uma imagem (png, jpg ou webp).
-  Todos veem no mesmo lugar, quem chega depois também, e entra na gravação. Fechar apaga tudo, para todos. Convidado não desenha.
-- **Foto de perfil no grupo**: escolhida antes de entrar, aparece quando a câmera da pessoa some ou a imagem
-  congela por 3 segundos, e sai quando o vídeo volta. Vai cifrada aos participantes, também a quem chega depois;
-  fica só no navegador de quem escolheu, por 30 dias, até trocar ou remover.
-- **Queda de internet**: a tela fica na reunião e tenta voltar sozinha, com espera crescente e sorteada
-  entre as tentativas, enquanto a reunião estiver aberta. Mensagens, arquivos, travas e o microfone voltam como estavam;
-  apresentação e gravação precisam de um novo clique (o que já foi gravado fica salvo). Vale para o admin e para os convidados.
-- **Queda de energia**: ao abrir o painel no mesmo navegador, a última reunião criada aparece com o botão
-  Entrar, se ainda estiver aberta (até 24 h). O link fica guardado só nesse navegador, porque a chave não existe no servidor.
-- **Servidor ocupado ou fora por instantes**: entrar, criar, travar, trancar, tirar alguém e encerrar tentam até
-  3 vezes, com espera que dobra e é sorteada (`src/lib/shared/backoff.ts`), para que muita gente caindo junta não volte
-  a bater no servidor no mesmo instante. A primeira ligação com o servidor de mídia tenta até 4 vezes. Recusa de verdade (senha errada, sala encerrada) volta na hora.
-- **Foto do grupo**: contagem de 3 segundos; cada aparelho fotografa a própria câmera em 720p e
-  manda a foto cifrada ao admin, que recebe um JPG de até 5120 px de largura.
-- **Gravação no computador do admin**: em MP4, a 30 quadros por segundo, no Chrome ou no Edge. Em monitor maior
-  que 1080p o arquivo sai em 1440p, com a tela apresentada ponto por ponto, sem encolher; em monitor de 1080p, sai em 1080p. No Firefox sai em WebM e com menos quadros; o app avisa antes. Só o admin aparece: o que ele compartilha (guia, janela ou tela inteira) ocupa tudo, com a câmera dele num círculo no canto inferior
-  direito; sem apresentação, a câmera ocupa tudo. As vozes de todos entram, e as mensagens (dos convidados ao @admin e do admin) escritas depois do aviso passam como legenda, com o nome e a foto do convidado na hora do envio; fora isso, a imagem dos convidados não entra. Vai direto para o arquivo escolhido e é consolidada a cada 5 minutos; continua com o
-  admin em outra janela. Até 7,3 GB por hora em 1080p e 11 GB em 1440p, com muito movimento; bem menos com imagem parada. O arquivo sai com o índice completo: o player mostra a duração e deixa avançar.
-  Todos veem o aviso por 10 segundos, e um "gravando" discreto continua no topo. Nada vai para servidor.
-- **Capacidade medida** (`infra/oracle/carga-turma.sh`): na máquina gratuita pequena, 8 convidados
-  e 2 admins com perda de 0,01%. O limite é a internet dela (50 Mbps); o servidor recusa a
-  11ª pessoa. Grupos maiores dependem da máquina gratuita maior (ARM).
+## Como usar
 
-Para ligar: `infra/oracle/instalar-livekit.sh <servidor>` e, na Vercel, `LIVEKIT_URL` e
-`LIVEKIT_SECRET`. Sem elas, o app só oferece a conversa a dois.
+### Para o administrador
 
-### Qualidade que se adapta e diz a verdade
+1. Abra o site e clique em **Painel do administrador**.
+2. Entre com a senha. No primeiro acesso, o painel exige a troca da senha inicial.
+3. Clique em **Nova reunião** e escolha **Conversa a dois** ou **Evento / Reunião / Aula**.
+4. Se quiser, defina uma senha para a sala (mínimo de 4 caracteres).
+5. Clique em **Criar reunião**. Aparecem dois links:
+   - **o do administrador**, com o botão **Entrar**. No modo grupo, ele serve para dois administradores;
+   - **o dos convidados**, para copiar e enviar **inteiro**. A chave que abre a reunião está no fim do link: cortado, ele não funciona.
+6. Confira a câmera e o microfone, digite seu nome e entre.
 
-- **Escada de qualidade por lado (automática)** — cada participante
-  adapta só o que **envia**, pela perda que o outro reporta, pela largura de
-  banda estimada (só quando o encoder declara limitação de rede) e pela
-  limitação de processador do aparelho: 1080p → 720p → SD (360p) → só voz HD com
-  foto/inicial no lugar do vídeo → voz básica (16 kbps). Desce rápido (3
-  amostras de 2 s), sobe devagar e um degrau por vez (5 amostras; dobra até 4×
-  se ficar pisca-pisca); perda severa (> 20%) pula direto para "só voz"; latência
-  alta sozinha, normal em relay, nunca pula. A voz é a última coisa a ceder. A
-  escada decide a resolução e o navegador sacrifica quadros por segundo, não
-  nitidez (`degradationPreference: maintain-resolution`).
-- **Full HD (1080p) no computador** — a chamada começa em 720p e, com ~10 s de
-  rede boa, o computador com câmera 1080p experimenta 1080p a 30 quadros (até 3 Mbps
-  de envio). Se a rede não segurar, volta para 720p e tenta de novo em 30 s, com
-  espera que dobra até 16 min; se for o processador, fica em 720p até o fim.
-  Celular e tablet enviam 720p e recebem 1080p.
-- **Badges honestos** — o tile local mostra a resolução que o encoder está
-  mandando **de fato** e por que está limitado ("· rede", "· aparelho"); o tile
-  remoto mostra a resolução que está **chegando**, lida do próprio vídeo, pelo
-  menor lado do quadro (celular em pé 720×1280 é 720p, não "1280p").
-- **Fallback de foto nos dois sentidos** — câmera desligada (ou rede degradada) →
-  o outro lado vê a foto ou a inicial do nome; religou/melhorou → o vídeo volta
-  sozinho (histerese).
-- **Diagnóstico honesto de rede** — se CGNAT/VPN/firewall bloqueia a conexão e
-  não há saída, tela clara com "Tentar de novo" (com reentrada do convidado na
-  própria vaga) em vez de "reconectando" eterno. Faixas de aviso em linguagem
-  leiga quando a escada desce.
-- **Modo relay-only opcional** — "esconder meu endereço do outro participante"
-  (aparece quando TURN está configurado).
+Cada link vale para uma reunião. Ele vence se ninguém entrar em 1 hora, e a reunião dura no máximo 24 horas.
 
-### Mensagens e arquivos (P2P, efêmeros)
+<details>
+<summary><b>Como apresentar a tela, com som</b></summary>
 
-- **Mensagens de texto entre os dois** — painel abaixo do palco e dos controles,
-  pelo mesmo canal direto ponta a ponta (nunca passa pelo servidor; a lista morre
-  com a aba). Só texto: o que o outro lado manda é validado (forma, teto de 2000
-  caracteres, caracteres de controle e invisíveis removidos) e mostrado como
-  texto puro, sem HTML e sem links clicáveis; cada mensagem tem "copiar". Enter
-  envia, Shift+Enter quebra linha. "Não enviada" quando o canal estava fechado.
-  Botão 💬 esconde/mostra com contador de não lidas.
-- **Colar com Ctrl+V** (nos dois modos) — print ou arquivo copiado espera acima do
-  campo e só sai com Enter ou Enviar; o ✕ desiste. Texto continua sendo texto.
-- **Arquivos dentro das mensagens** — 📎 envia pelo mesmo canal direto (P2P,
-  nada no servidor, nada guardado), um arquivo por vez, com progresso real por
-  bytes nos dois lados. Aceita imagens, PDF, documentos de escritório, áudio,
-  vídeo e compactados até 20 MB; tudo o mais é recusado nos dois lados (com aviso
-  no remetente, em silêncio no receptor). O tipo é decidido pela extensão do nome
-  já sanitizado, nunca pelo tipo declarado. O arquivo só é baixado, nunca aberto
-  inline. Quando a chamada passa por relay, o botão avisa que arquivos pesam na
-  cota.
+1. Clique em 🖥️ e escolha a aba, a janela ou a tela inteira.
+2. Para enviar o som, use Chrome ou Edge no computador e marque a opção de compartilhar áudio nessa mesma janela do navegador.
+3. No modo grupo, sua câmera vira um círculo no canto da tela apresentada.
+4. Para parar, clique em ⏹️ ou use o botão do próprio navegador.
 
-## Arquitetura (camadas)
+</details>
 
-- `src/lib/server/` — Turso (cliente singleton), PBKDF2 via Web Crypto, limpeza
-  lazy (por amostragem no caminho quente). Sem cron, sem estado em memória.
-- `src/app/api/` — criar sala (operador), entrar (senha + vaga atômica + token de
-  sala), sinalização protegida por token (GET de polling = **1 batch** ao banco),
-  encerrar, ICE servers (TURN via env, multi-URL; a credencial só sai para quem
-  tem token de sala).
-- `src/lib/client/`
-  - `signaling.ts` — polling ~1 s que **dorme** pós-conexão; backoff exponencial
-    (1s→8s) com jitter em falha; espera longa só espaça para 3 s, nunca desiste;
-    a proposta de conexão sai sempre antes dos endereços dela; quem renegocia
-    (tela, câmera tardia) acorda o polling do outro lado por mensagem no canal
-    direto e os dois voltam a dormir 3 s depois de a negociação estabilizar;
-  - `useWebRTCCall.ts` — perfect negotiation (glare), ICE restart, watchdog de
-    conexão (75 s), troca de dispositivos a quente, apresentação de tela (track
-    extra num fluxo próprio, anunciado por mensagem `screen` antes do track),
-    chat e arquivos, desligamento dos tracks em qualquer fim de chamada;
-  - `channels.ts` — protocolo tipado/versionado do DataChannel (`{v, type,
-    payload}`) com registro de handlers, guarda de cabeçalho por propósito e
-    transferência de blobs em chunks com backpressure, serializada (um blob por
-    vez); tipos desconhecidos são ignorados (compatibilidade entre versões);
-  - `media.ts` — captura (1080p no computador, 720p no celular), perfis de envio por degrau (`setParameters`:
-    escala e teto de bitrate, sem renegociar; perfil próprio para a tela) e
-    monitor via `getStats()` a cada 2 s (perda, RTT, banda estimada, razão de
-    limitação do encoder, resolução enviada, relay em uso);
-  - `mirror.tsx` — preferência "espelhar minha imagem" (só a prévia local);
-  - `sas.ts` — derivação do código de segurança.
-- `src/lib/shared/` (puro, testável em Node)
-  - `constants.ts` — todos os limiares, definidos antes do código;
-  - `ladder.ts` — a escada de qualidade (degrada: perda > 8% ou RTT > 400 ms ×3;
-    severa: perda > 20% pula para só voz; recupera: perda < 2% e RTT < 350 ms ×5,
-    um degrau por vez; anti pisca-pisca adaptativo);
-  - `chat.ts` — modelo e validação do webchat e dos arquivos (texto, nome,
-    allowlist por extensão, teto);
-  - `video.ts` — geometria do quadro (menor lado = "720p"; retrato).
-- `src/components/` — `CallScreen` (palco, modo apresentação, tela cheia,
-  controles), `ChatPanel`, `PreCall`, `DevicePicker`, `Avatar`, `JoinByCode`.
-- `src/app/` — home, `/sala/[id]`, `/painel` (operador), `/privacidade`.
+<details>
+<summary><b>Como gravar a reunião</b></summary>
 
-## Rodar localmente
+1. No modo grupo, use Chrome ou Edge no computador.
+2. Clique em **● Gravar** e escolha onde salvar o arquivo.
+3. Todos os participantes recebem um aviso na tela.
+4. Clique em **■ Parar** para concluir. O arquivo já está no seu computador.
 
-```bash
-npm install
-# .env na raiz:
-# TURSO_DATABASE_URL=libsql://<seu-banco>.turso.io
-# TURSO_AUTH_TOKEN=<token>
-# TURN_URL=turn:...,turn:...        (opcional; vírgula separa múltiplas URLs)
-# TURN_SECRET=...                   (coturn próprio: o app gera credenciais temporárias)
-# TURN_USERNAME= e TURN_CREDENTIAL= (só se usar um provedor com usuário e senha fixos)
-npm run dev
+Reserve espaço em disco: com muito movimento, são até 7,3 GB por hora em 1080p e 11 GB por hora em 1440p.
+Com a imagem parada, o arquivo fica bem menor.
+
+</details>
+
+<details>
+<summary><b>Como controlar a sala no modo grupo</b></summary>
+
+| Botão | O que faz |
+|---|---|
+| Mutar todos / Liberar microfones | fecha ou libera o microfone de todos os convidados |
+| Mutar / Liberar, na miniatura | faz o mesmo com uma pessoa só |
+| Travar chat / Liberar chat | os convidados leem, mas não escrevem |
+| Trancar a entrada / Abrir a entrada | ninguém novo entra; quem já estava pode voltar |
+| Tirar da reunião, na miniatura | remove a pessoa |
+| 📸 | tira a foto do grupo, com contagem de 3 segundos |
+| **C** | liga e zera o cronômetro, que só você vê |
+| 🔊 | silencia o que **você** ouve, sem afetar a gravação |
+| 📞 | encerra a reunião para todos |
+
+</details>
+
+### Para o convidado
+
+1. Abra o link recebido, no computador ou no celular.
+2. Permita o uso da câmera e do microfone.
+3. Digite seu nome. A foto é opcional e aparece quando sua câmera para.
+4. Se a sala tiver senha, digite-a e clique em **Entrar na reunião**.
+
+No modo grupo, você entra com o microfone desligado:
+
+- o botão do **microfone** abre sua voz, se o administrador não tiver mutado os convidados;
+- **✋** levanta a mão;
+- **💬** abre as mensagens. Para falar com o administrador, marque **@admin** com o botão ao lado do campo; sem a marca, a mensagem vai só para os outros convidados;
+- **⛶** deixa a apresentação em tela cheia, também no celular.
+
+### Atalhos de teclado
+
+| Atalho | O que faz |
+|---|---|
+| `Enter` / `Shift+Enter` | envia a mensagem / quebra a linha |
+| `Ctrl+V` | cola um print ou arquivo na mensagem; com o marcador aberto, cola a imagem na tela |
+| `Esc` | sai da tela cheia |
+| `Alt+M` | abre e fecha o marcador (administrador) |
+| `Ctrl+Z` / `Ctrl+Y` | desfaz / refaz no marcador |
+| `P` `T` `E` `V` | pincel, texto, borracha, mover |
+| `R` `C` `L` `A` | retângulo, círculo, linha, seta |
+| `Del` | apaga a marcação selecionada |
+
+## Tudo o que ele faz
+
+### Nos dois modos
+
+- **Entrada simples:** link ou código da sala, senha opcional, prévia da câmera, escolha dos aparelhos e foto de perfil.
+- **Troca de câmera e microfone** no meio da reunião, pela engrenagem ⚙️, sem sair da sala.
+- **Mensagens e arquivos** pelo 📎 ou com `Ctrl+V`, até 20 MB: imagens, PDF, documentos, áudio, vídeo e compactados. Cada mensagem tem até 2.000 caracteres.
+- **Apresentação de tela com som** e **tela cheia** no computador e no celular.
+- **Prévia sem espelho:** você se vê como os outros o veem. Quem prefere o espelho liga a opção.
+- **Resolução real na tela:** o número mostrado é medido no vídeo que está passando.
+
+### Só na conversa a dois
+
+- **Ligação direta** entre os dois aparelhos, sem servidor de mídia no meio.
+- **Código de segurança** de 6 dígitos: se os dois leem o mesmo número em voz alta, ninguém está interceptando a chamada.
+- **Qualidade que se adapta sozinha:** 1080p → 720p → 360p → só voz → voz básica. A voz é a última a ceder, e a imagem volta quando a rede melhora.
+- **Privacidade extra:** uma opção na entrada esconde seu endereço de internet do outro participante.
+- **Diagnóstico claro:** se a rede bloquear a chamada, o app explica e oferece nova tentativa.
+
+### Só no modo grupo
+
+<details open>
+<summary><b>🖥️ Apresentação e palco</b></summary>
+
+- Tela enviada em até 1080p, com até 30 quadros por segundo. A taxa se ajusta ao número de pessoas assistindo e à internet de quem apresenta.
+- Se 1080p em movimento não couber na internet, a tela vai a 720p por um tempo e volta sozinha.
+- Quem apresenta vê a própria tela em até 1440p.
+- A câmera do administrador aparece num círculo no canto da apresentação, igual para todos e na gravação.
+- No celular deitado, o palco ocupa toda a altura e os botões ficam ao lado.
+
+</details>
+
+<details>
+<summary><b>✏️ Marcador de tela</b></summary>
+
+- O administrador desenha por cima da apresentação ou da própria câmera, e todos veem no mesmo lugar.
+- Pincel, marca-texto, borracha, texto, linha, seta, retângulo, círculo, formas cheias, ponteiro laser e imagem (PNG, JPG ou WebP).
+- Cor e espessura à escolha; desfazer, refazer, mover, duplicar, trazer para a frente e limpar tudo.
+- Quem chega depois também vê, e as marcações entram na gravação.
+- Fechar o marcador apaga tudo, para todos.
+
+</details>
+
+<details>
+<summary><b>⏺️ Gravação no computador do administrador</b></summary>
+
+- MP4 a 30 quadros por segundo no Chrome e no Edge. No Firefox, o arquivo sai em WebM e com menos quadros; o app avisa antes.
+- 1080p ou, em monitor maior que isso, 1440p.
+- Entram a tela apresentada, a câmera do administrador, as marcações, a voz de todos e, como legenda, as mensagens dele e as marcadas com @admin.
+- A câmera dos convidados não entra. A exceção é a foto pequena ao lado da mensagem de quem escreveu ao @admin.
+- O arquivo é consolidado a cada 5 minutos, para que uma queda não leve a gravação inteira.
+- Nenhuma cópia vai para servidor.
+
+</details>
+
+<details>
+<summary><b>💬 Mensagens, @admin e legendas</b></summary>
+
+- O painel de mensagens é translúcido e fica por cima do palco, sem encolher a imagem. Para quem apresenta, ele vira uma coluna lateral.
+- O administrador recebe só o que os convidados marcam com **@admin**, para não se distrair com conversa paralela.
+- Com o painel escondido, as mensagens passam como legenda, com o nome e a foto de quem escreveu, e somem sozinhas.
+- O administrador pode travar o chat. A trava é conferida também por quem recebe: burlar a própria página não adianta.
+
+</details>
+
+<details>
+<summary><b>🛡️ Controle da sala</b></summary>
+
+- Mutar todos ou uma pessoa, travar o chat, trancar a entrada e remover participantes.
+- As regras de microfone, tela e entrada valem no servidor. Recarregar a página não desfaz a decisão do administrador.
+- Mão levantada, com o total no canto do palco.
+- O rótulo "Admin:" é escrito pelo app e retirado do nome de quem tentar digitá-lo.
+- Foto do grupo: cada aparelho fotografa a própria câmera e envia a imagem cifrada ao administrador, que recebe um JPG único.
+- Cronômetro que só o administrador vê.
+
+</details>
+
+<details>
+<summary><b>🔄 Quedas de internet e de energia</b></summary>
+
+- **Caiu a internet:** a página continua na reunião e tenta voltar sozinha. As mensagens, as travas e o estado do microfone voltam como estavam.
+- **Caiu a energia:** ao abrir o painel no mesmo navegador, a última reunião aparece com o botão **Entrar**, se ainda estiver aberta.
+- **Muita gente caindo junto:** cada aparelho espera um tempo crescente e sorteado antes de tentar de novo, para não sobrecarregar o servidor.
+- A apresentação e a gravação precisam de um novo clique. O que já foi gravado fica salvo.
+
+</details>
+
+## Como funciona por dentro
+
+```mermaid
+flowchart LR
+    A["Navegador do administrador"]
+    C["Navegador do convidado"]
+    V["Vercel<br/>páginas e API"]
+    T[("Turso<br/>salas e sinalização")]
+    R1["meet-relay<br/>retransmissor principal"]
+    R2["meet-relay-2<br/>servidor de grupo e reserva"]
+
+    A --> V
+    C --> V
+    V --> T
+    A <-. "a dois: direto" .-> C
+    A <-. "a dois, rede restrita" .-> R1
+    R1 <-.-> C
+    A <== "grupo" ==> R2
+    R2 <== "grupo" ==> C
+    R1 <-. "grupo, rede restrita" .-> R2
 ```
 
-Banco (uma vez): `turso db create meet-app` + `turso db tokens create meet-app`.
-O schema é criado na primeira requisição. Senha inicial do painel: `admin123` —
-enquanto ela não for trocada, o servidor **não cria salas**. Troque logo após o
-primeiro deploy: até lá, quem chegar antes consegue entrar no painel.
+| Peça | Papel | O que passa por ela |
+|---|---|---|
+| **Vercel** | entrega as páginas, cria as salas e autoriza a entrada | nenhuma imagem, som, mensagem ou arquivo |
+| **Turso** (libSQL) | guarda as salas ativas e os recados para os dois aparelhos se encontrarem | nenhuma imagem, som, mensagem ou arquivo |
+| **Oracle Cloud** | retransmite a mídia quando não há caminho direto e sustenta o modo grupo | mídia já cifrada, que ela não consegue abrir |
+| **Seu navegador** | captura, cifra, decifra, desenha e grava | tudo |
+
+Por isso, durante a reunião, a qualidade depende da internet dos participantes, do computador de quem
+apresenta e, no modo grupo, da máquina da Oracle. A Vercel pesa na abertura da página e na entrada.
+
+**Tecnologias:** Next.js 15 · React 19 · TypeScript · Tailwind CSS 4 · WebRTC · LiveKit · coturn · Caddy · Turso
+
+## As duas máquinas da Oracle
+
+As duas são do mesmo modelo gratuito e ficam em São Paulo. A diferença está no trabalho de cada uma.
+
+| | `meet-relay` | `meet-relay-2` |
+|---|---|---|
+| **Papel** | retransmissor principal | servidor do modo grupo e retransmissor reserva |
+| **Programas** | coturn | coturn, LiveKit e Caddy |
+| **Conversa a dois** | leva a mídia quando não há caminho direto | faz o mesmo: o navegador recebe as duas e usa a que responder |
+| **Modo grupo** | ponte para quem está em rede que só libera a porta 443 | recebe e distribui câmera, voz, tela e mensagens |
+| **Portas do retransmissor** | 3478 e 443 (UDP e TCP), 49160 a 50159 (UDP) | as mesmas |
+| **Portas do grupo** | nenhuma em uso | 8443 (entrada), 7882 (UDP) e 7881 (TCP) para a mídia, 80 (certificado) |
+| **Certificado** | não usa | Let's Encrypt para o próprio IP, renovado sozinho |
+| **Tarefa extra** | pede à Oracle, de tempos em tempos, a máquina gratuita maior | nenhuma |
+| **Se ela parar** | as chamadas a dois usam a reserva; no grupo, só a ponte da porta 443 deixa de funcionar | o modo grupo para; a conversa a dois continua |
+
+**O que elas têm em comum**
+
+| Item | Valor |
+|---|---|
+| Modelo | `VM.Standard.E2.1.Micro` (Always Free) |
+| Processador e memória | 1 OCPU e 1 GB |
+| Internet de saída | cerca de 50 Mbps, medidos |
+| Sistema | Ubuntu 24.04, com correções de segurança automáticas |
+| Endereço | IP fixo reservado |
+
+**Por que 10 pessoas?** O limite vem da internet da `meet-relay-2`. No teste de carga, 8 convidados e 2
+administradores tiveram 0,01% de perda; com 12 convidados, a imagem já piorava. O servidor recusa a 11ª
+pessoa para não estragar a reunião de quem já entrou.
+
+**O que a reserva não cobre:** as duas máquinas estão na mesma região e, hoje, no mesmo grupo de
+equipamentos físicos. Uma falha grande em São Paulo pode atingir as duas.
+
+**Próximo passo:** a máquina ARM gratuita, com 2 OCPU e 12 GB. A configuração já prevê até 45 pessoas nela,
+número ainda não testado. Falta a Oracle ter vaga, e o roteiro `pedir-a1.sh` segue pedindo.
+
+## Instale o seu
+
+Você precisa de contas gratuitas no [GitHub](https://github.com), na [Vercel](https://vercel.com), no
+[Turso](https://turso.tech) e, para os servidores de mídia, na [Oracle Cloud](https://www.oracle.com/cloud/free/).
+No computador: Node.js 24, Git e a CLI do Turso.
+
+| Etapas concluídas | O que já funciona |
+|---|---|
+| 1 a 3 | conversa a dois entre redes que aceitam ligação direta |
+| 1 a 4 | conversa a dois também em 4G, 5G e redes restritas |
+| 1 a 5 | tudo, com o modo grupo |
+
+### 1. Banco de dados e teste local
+
+Faça um fork deste repositório e troque `<seu-usuario>` nos comandos:
+
+```bash
+git clone https://github.com/<seu-usuario>/meet-app.git
+cd meet-app
+npm install
+
+turso db create meet-app
+turso db show meet-app --url
+turso db tokens create meet-app
+```
+
+Crie o arquivo `.env` na raiz com os dois valores que o Turso mostrou:
+
+```ini
+TURSO_DATABASE_URL=libsql://<seu-banco>.turso.io
+TURSO_AUTH_TOKEN=<token>
+```
+
+Rode `npm run dev` e abra `http://localhost:3000`. As tabelas são criadas no primeiro acesso.
+
+### 2. Publicação na Vercel
+
+1. Na Vercel, importe o seu fork.
+2. Cadastre `TURSO_DATABASE_URL` e `TURSO_AUTH_TOKEN` nas variáveis de ambiente do projeto.
+3. Publique. A partir daí, cada push na `main` gera uma versão nova.
+
+### 3. Troca da senha do painel
+
+Abra `/painel` **logo depois de publicar** e entre com a senha inicial, `admin123`. Ela é pública: até você
+trocá-la, qualquer pessoa pode entrar no painel antes de você. O app não cria reuniões enquanto a senha
+inicial estiver valendo.
+
+### 4. Retransmissor na Oracle
+
+Precisa da [OCI CLI](https://docs.oracle.com/iaas/Content/API/SDKDocs/cliinstall.htm), do `jq` e de um
+terminal Bash (no Windows, o Git Bash).
+
+```bash
+oci setup bootstrap                                   # uma vez: login pelo navegador
+
+bash infra/oracle/criar.sh                            # rede, portas, máquina e IP fixo
+bash infra/oracle/instalar-coturn.sh                  # retransmissor principal
+
+bash infra/oracle/criar.sh meet-relay-2               # segunda máquina
+bash infra/oracle/instalar-coturn.sh meet-relay-2     # retransmissor reserva
+```
+
+Os roteiros podem rodar de novo sem duplicar nada. Eles guardam, na pasta `~/.oci` do seu computador:
+
+| Arquivo | Conteúdo |
+|---|---|
+| `meet-relay.ip` e `meet-relay-2.ip` | o IP de cada máquina |
+| `meet-relay.secret` | o segredo dos retransmissores, igual nas duas |
+
+Cadastre na Vercel, com os endereços das duas máquinas em `TURN_URL`, separados por vírgula e sem espaços:
+
+```ini
+TURN_URL=turn:<ip1>:3478,turn:<ip1>:3478?transport=tcp,turn:<ip1>:443,turn:<ip1>:443?transport=tcp,turn:<ip2>:3478,turn:<ip2>:443?transport=tcp
+TURN_SECRET=<conteúdo de meet-relay.secret>
+```
+
+Depois, publique de novo: variável nova só vale a partir da próxima publicação.
+
+### 5. Servidor do modo grupo
+
+1. Em `infra/oracle/instalar-livekit.sh`, procure `/api/turma/aviso` e **troque `meet2026.vercel.app` pelo
+   endereço do seu site**. Sem isso, os avisos de entrada do seu servidor vão para o site errado, e as
+   remoções e travas deixam de ser conferidas quando alguém entra.
+2. Instale:
+
+   ```bash
+   bash infra/oracle/instalar-livekit.sh meet-relay-2
+   ```
+
+3. Cadastre na Vercel:
+
+   ```ini
+   LIVEKIT_URL=wss://<ip2>:8443
+   LIVEKIT_SECRET=<conteúdo de ~/.oci/meet-livekit.secret>
+   ```
+
+4. Publique de novo.
+
+### 6. Conferência
+
+```bash
+npx playwright install chromium                               # uma vez
+BASE_URL=https://<seu-site>.vercel.app npm run smoke:prod     # páginas, API e banco
+APP=https://<seu-site>.vercel.app node scripts/turn-check.mjs # cada caminho do retransmissor
+```
+
+Depois, faça uma chamada de verdade entre o computador e um celular no 4G ou 5G.
+
+### Todas as variáveis
+
+| Variável | Obrigatória | Para quê |
+|---|---|---|
+| `TURSO_DATABASE_URL` | sim | endereço do banco |
+| `TURSO_AUTH_TOKEN` | sim | acesso ao banco |
+| `TURN_URL` | não | endereços dos retransmissores, separados por vírgula |
+| `TURN_SECRET` | com coturn próprio | assina acessos temporários, que vencem em 24 horas |
+| `TURN_USERNAME` e `TURN_CREDENTIAL` | só com outro provedor | usuário e senha fixos, no lugar de `TURN_SECRET` |
+| `LIVEKIT_URL` e `LIVEKIT_SECRET` | não | ligam o modo grupo; sem elas, o app oferece só a conversa a dois |
+
+<details>
+<summary><b>Manutenção e problemas comuns</b></summary>
+
+| Situação | O que fazer |
+|---|---|
+| O SSH parou de responder | seu IP mudou, e a porta 22 só aceita o seu: rode `criar.sh` de novo para liberar o atual |
+| A Oracle diz que não há vaga | `bash infra/oracle/pedir-a1.sh` deixa a `meet-relay` pedindo as máquinas que faltam; `estado` mostra o andamento e `encerrar` para |
+| A máquina sumiu | a Oracle pode recolher máquinas gratuitas com pouco uso por 7 dias: rode os roteiros de novo e confira se o IP mudou |
+| A chamada não conecta numa empresa | a porta 443 atende o retransmissor, mas uma rede que inspeciona o tráfego e só aceita HTTPS verdadeiro ainda pode bloquear |
+| Quer medir a capacidade | `bash infra/oracle/carga-turma.sh <servidor> <origem da carga> 4 8 12`, com as máquinas sem reunião |
+
+</details>
+
+## Segurança e privacidade
+
+**O que fica protegido**
+
+- Voz, imagem, tela, mensagens e arquivos são cifrados no aparelho de quem envia e só abrem no de quem recebe.
+- No grupo, a chave fica depois do `#` do link, parte que o navegador não envia ao servidor.
+- A reunião não deixa mensagens nem arquivos guardados em servidor.
+- As senhas são guardadas embaralhadas (PBKDF2). Depois de 5 erros no painel, é preciso esperar 15 minutos.
+- O retransmissor recusa redes internas e só atende quem está numa sala.
+- O app não usa ferramentas de rastreamento nem cookies de propaganda.
+
+**O que você precisa saber**
+
+- **O link é a chave.** No grupo, quem tem o link inteiro consegue entrar. Para reforçar, use senha e tranque a entrada.
+- O servidor vê horários, duração e endereços de internet. No grupo, vê também o nome digitado e o estado do microfone e da mão.
+- Na conversa a dois, cada lado pode ver o endereço de internet do outro, a menos que a privacidade extra esteja ligada.
+- O código de 6 dígitos existe só na conversa a dois.
+- Um convidado removido pode tentar voltar por outro navegador. Trancar a entrada impede isso.
+
+A versão completa está em [/privacidade](https://meet2026.vercel.app/privacidade).
+
+## Limites conhecidos
+
+- O modo grupo recebe até **10 pessoas**, contando os administradores.
+- Celular e tablet enviam a câmera em até 720p e podem receber 1080p.
+- Apresentar a tela depende do navegador, e os de celular em geral não permitem.
+- O som da tela apresentada funciona no Chrome e no Edge do computador.
+- Apresentar e gravar ao mesmo tempo exige do computador. Com o processador perto de 100%, a imagem pode travar nos primeiros segundos.
+- No iPhone, a tela cheia não gira sozinha: é preciso virar o aparelho.
 
 ## Testes
 
-| Comando | O que prova |
+Os testes de chamada abrem navegadores de verdade e conferem o que chega do outro lado: pixels, som, resolução e
+arquivos. Os de gravação e de marcador precisam do [ffmpeg](https://ffmpeg.org).
+
+**Sem banco nem navegador**
+
+| Comando | O que confere |
 |---|---|
-| `npm run typecheck` | TypeScript estrito sem erros |
-| `npm run test:api` | Rotas contra o Turso real: senha, vaga atômica, expiração, limpeza |
-| `npm run test:seed` | Instalação nova em banco local descartável (rode `npm run build` antes): senha inicial não cria sala; limite de login, inclusive em rajada |
-| `npm run test:handshake` | Dois peers simulados trocando offer/answer pelas rotas reais |
-| `npm run test:ladder` | Escada de qualidade em Node puro: 52 checks (Full HD experimentado e devolvido, descida, subida um a um, salto severo, RTT de relay, largura de banda com gate do encoder, CPU do aparelho, anti pisca-pisca adaptativo) |
-| `npm run test:chat` | Webchat e arquivos em Node puro: 38 checks (HTML vira texto, controle/bidi removidos por code point, teto de 2000, payload inválido descartado, nome de arquivo sanitizado, allowlist por extensão, teto de 20 MB) |
-| `npm run test:mp4` | Índice do MP4 gravado, em Node puro com o ffmpeg: 11 checks (mesmos quadros e mesmo som, um a um; duração; salvamento parcial; arquivo estranho fica como está). `ARQUIVO=video.mp4` confere uma gravação real |
-| `npm run test:video` | Geometria em Node puro: 10 checks (720×1280 é 720p; guia de 1920×902 é 1080p; retrato detectado) |
-| `npm run test:e2e` | **Chamada real** (2 browsers, mídia fake): 56 checks — SAS igual nos dois lados, pixels de vídeo fluindo, fallback de foto por cor, troca de dispositivo, mutes, cada degrau da escada forçado e provado no encoder, na resolução que chega no outro lado (720p → 360p) e no badge, webchat (ida, volta, URL sem link, HTML hostil vira texto, 5000→2000), arquivos (bytes iguais por sha-256, exe recusado nos dois lados, nome hostil sanitizado, guarda do receptor), apresentação de tela (pixels chegam nos dois sentidos, som chega e toca, palco muda e volta, polling dorme de novo), celular em pé (rótulo 360p e quadro inteiro), tela cheia (cobre a janela, X e ESC devolvem, apresentação em cima, controles escondidos no celular), espelho (só na prévia, nunca no remoto), encerramento com câmera e microfone desligados |
-| `node scripts/e2e-ciclo.mjs` | Começo e fim: espera longa não cai, convidado atrasado conecta, encerrou = convidado na página inicial sem voltar à chamada |
-| `node scripts/e2e-turma.mjs` | **Aula real** (professora e 3 alunos): 38 checks — quem entra como quê, definição que chega, chave errada não abre nada, mutar todos e liberar um, aluno forçando microfone e tela por fora da página é recusado, quem foi mutado ou tirado não escapa recarregando, tela em 1080p, mensagens, encerramento |
-| `CANAL=chrome JANELA=1 node scripts/e2e-turma-midia.mjs` | **Entrada, mãos, foto e gravação**: 43 checks, conferindo os arquivos com o ffmpeg |
-| `npm run test:marks` | Marcador, em Node puro: 26 checks — o que vai pela rede, o que se recusa, geometria |
-| `node scripts/e2e-turma-marcador.mjs` | **Marcador de tela**: 34 checks — mesmo lugar em telas diferentes, quem chega depois, colar, gravação, queda, fechar apaga, convidado não desenha (precisa do ffmpeg) |
-| `node scripts/e2e-turma-cronometro.mjs` | **Cronômetro do admin e posições**: 27 checks — só ele vê, topo, tela cheia, recarregar, parar; aviso de gravação e marcador no lugar em 7 tamanhos de janela; botão "Parar" da gravação |
-| `npm run test:yuv` | Colagem do círculo e das legendas sobre o quadro da gravação, em Node puro: 9 checks |
-| `node scripts/turma-grava-tela.mjs` | **Gravação com tela de verdade**: 3 checks — linhas e quadros do arquivo, ritmo do convidado com e sem gravação (`MONITOR=1` para a tela inteira, `JANELA=1600,1000` para janela menor) |
-| `node scripts/turma-grava-escondida.mjs` | **Gravação com o professor em outra aba**: quadros, som e imagem parada no trecho escondido |
-| `node scripts/e2e-turma-celular.mjs` | **Celular do convidado e tela cheia**: 24 checks — em pé, deitado, com apresentação e em tela cheia, o admin é sempre a maior imagem |
-| `node scripts/e2e-painel.mjs` | **Painel**: 6 checks — Entrar abre a sala em outra aba, o ícone copia o link |
-| `JANELA=1 node scripts/turma-grava-firefox.mjs` | **Gravação no Firefox**: 3 checks — avisa que não chega a 30 quadros, respeita quem desiste, salva em 1080p |
-| `node scripts/e2e-turma-arquivos.mjs` | **Arquivos no grupo**: 19 checks — Ctrl+V de verdade, bytes iguais, recusas, imagem fluindo durante o envio |
-| `node scripts/e2e-turma-chat.mjs` | **Mensagens por cima do palco**: 16 checks — posição medida em computador, celular e tela cheia |
-| `node scripts/e2e-turma-legendas.mjs` | **Mensagens como legendas**: 26 checks — quem vê, por quanto tempo, com que foto, onde ficam, e se saem no vídeo gravado (confere os quadros com o ffmpeg) |
-| `CANAL=chrome node scripts/e2e-turma-volta.mjs` | **Queda e volta**: 28 checks — admin e convidado 55 s sem internet, reunião encerrada durante a queda, navegador fechado de repente e link aberto sem internet |
-| `node scripts/e2e-insiste.mjs` | **Novas tentativas**: 13 checks — falhas simuladas na entrada, no servidor de mídia, nas travas, ao encerrar, na conversa a dois e no painel; quantas vezes tenta, quanto espera e quando para |
-| `node scripts/e2e-turma-foto.mjs` | **Foto de perfil no grupo**: 19 checks — câmera desligada e congelada, quem chega depois, volta do vídeo, 30 dias, troca, remoção, foto falsa |
-| `node scripts/e2e-turma-marca.mjs` | **Marcar @admin**: 14 checks — o que chega e o que não chega ao admin, botão, arquivo, celular |
-| `node scripts/e2e-turma-trava.mjs` | **Travar o chat**: 13 checks — mensagem e arquivo forçados por fora da página, quem chega depois, foto do grupo, liberar |
-| `node scripts/turma-lotacao.mjs` | **Turma cheia**: 3 checks — entram 10, a 11ª recebe aviso claro e ninguém cai |
-| `node scripts/e2e-1080.mjs` | **Full HD medido**: computador ↔ computador e computador ↔ celular; com `RELAY=1`, também estreita a internet para 900 kbps e confere a volta para 720p. `CAMERA=x.mjpeg` usa vídeo real |
-| `STRESS=N npm run test:e2e` | O mesmo + N ciclos completos da escada nos dois lados ao mesmo tempo, vídeo vivo ao fim de cada ciclo |
-| `RELAY=1 npm run test:e2e` | O mesmo, com **relay-only forçado** — prova o caminho TURN de ponta a ponta |
-| `npm run qa:shots` | Capturas para QA visual: home, espera, conectado (desktop e celular), foto/inicial, badges da escada, chat com arquivo, apresentação, tela cheia |
-| `node scripts/turn-check.mjs` | Cada caminho do relay, com tráfego de verdade: conecta, tempo de ida e volta, perda e vazão |
-| `node scripts/relay-drop.mjs` | Derruba o relay próprio no meio de uma chamada e mede a volta pela reserva; `VOLTA=25` religa e não gasta a cota dela |
-| `node scripts/screen-bench.mjs` | Apresentação de tela pelo relay: quadros que chegam, atraso, consumo e nitidez, por codec |
-| `npm run smoke:prod` | Smoke na URL de produção após o deploy |
+| `npm run typecheck` | tipos do TypeScript |
+| `npm run test:ladder` | subida e descida da qualidade na conversa a dois |
+| `npm run test:turma` | regras do modo grupo |
+| `npm run test:chat` | validação de mensagens e arquivos |
+| `npm run test:marks` | marcador de tela |
+| `npm run test:video` e `npm run test:yuv` | geometria do vídeo e montagem da gravação |
+| `npm run test:mp4` | índice do MP4 gravado (precisa do ffmpeg) |
 
-Os testes de chamada criam salas direto no banco — não dependem da senha do
-operador (que deixa de ser `admin123` no primeiro uso). Os `.ts` puros de
-`src/lib/shared/` rodam no Node sem build (hook de resolução em `tests/_ts-hooks.mjs`).
+**Com o app rodando e o `.env` preenchido**
 
-### Ganchos de QA (`window.__meetQA`)
+| Comando | O que confere |
+|---|---|
+| `npm run test:api` | rotas, senhas, vagas e expiração |
+| `npm run test:handshake` | dois participantes se encontrando pelas rotas reais |
+| `npm run test:e2e` | conversa a dois completa; com `RELAY=1`, só pelo retransmissor |
+| `node scripts/e2e-turma.mjs` | modo grupo: entrada, permissões, mudo, remoção e tela |
+| `npm run smoke:prod` | o site publicado, no endereço de `BASE_URL` |
 
-Durante uma chamada, a página expõe ganchos que os testes usam e que servem para
-diagnosticar em campo pelo console do navegador: `forceTier(0–3 | null)`,
-`getTier()`, `getReport()` (resolução enviada, razão de limitação, banda estimada,
-perda, RTT, relay em uso), `getCapture()` (o que a câmera entrega),
-`getEncodings()`, `shareTestScreen(cor)`, `useCanvasCamera(w, h, cor)`,
-`sendRawFile(nome, bytes)`, `isPolling()`, `getLocalTrackStates()`. Todos agem só
-no próprio lado — o mesmo que o usuário já pode fazer pela interface.
+`npm run test:seed` confere uma instalação nova num banco descartável. Rode `npm run build` antes.
 
-## Deploy (Vercel)
+<details>
+<summary><b>Todos os roteiros de <code>scripts/</code></b></summary>
 
-1. Projeto Vercel ligado a este repositório (branch `main`) — `vercel.json` força
-   o framework Next.js.
-2. Env vars no projeto: `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` e as `TURN_*`.
-3. `git push` (ou `npx vercel --prod`) → depois `npm run smoke:prod`.
+Por padrão, os testes de chamada usam `http://localhost:3000`. Para outro endereço, defina `BASE_URL`.
 
-## Limites e proteções
+| Roteiro | O que confere |
+|---|---|
+| `e2e-1080.mjs` | 1080p medido entre computadores e com celular |
+| `e2e-ciclo.mjs` | começo, espera e fim da conversa a dois |
+| `e2e-insiste.mjs` | novas tentativas quando o servidor falha |
+| `e2e-painel.mjs` | painel do administrador |
+| `e2e-turma-arquivos.mjs` | arquivos e `Ctrl+V` |
+| `e2e-turma-camera.mjs` | ligar, desligar e trocar a câmera |
+| `e2e-turma-celular.mjs` | celular em pé, deitado e em tela cheia |
+| `e2e-turma-chat.mjs` | posição das mensagens sobre o palco |
+| `e2e-turma-cronometro.mjs` | cronômetro e posição dos avisos |
+| `e2e-turma-foto.mjs` | foto de perfil |
+| `e2e-turma-legendas.mjs` | mensagens como legenda, ao vivo e na gravação |
+| `e2e-turma-marca.mjs` | marcação @admin |
+| `e2e-turma-marcador.mjs` | marcador de tela |
+| `e2e-turma-midia.mjs` | entrada trancada, mãos, foto do grupo e gravação |
+| `e2e-turma-trava.mjs` | trava do chat |
+| `e2e-turma-volta.mjs` | quedas de internet e de energia |
+| `turma-grava-tela.mjs` | gravação de tela real |
+| `turma-grava-escondida.mjs` | gravação com o administrador em outra aba |
+| `turma-grava-firefox.mjs` | gravação no Firefox |
+| `turma-lotacao.mjs` | recusa da 11ª pessoa |
+| `turn-check.mjs` | cada caminho do retransmissor |
+| `relay-drop.mjs` | queda do retransmissor no meio da chamada |
+| `screen-bench.mjs` | qualidade da tela por codec |
+| `qa-shots.mjs` | capturas de tela para revisão visual |
 
-- Cada sala é para **2 pessoas**; a terceira é recusada.
-- Login do painel: após 5 erros, o endereço espera 15 minutos.
-- A credencial do servidor de retransmissão só é entregue a quem está numa sala e vence em 24 horas.
-- A chave da sala nunca vai no endereço das consultas ao servidor.
+</details>
 
-## TURN (necessário para 4G/5G/CGNAT e VPN)
+## Estrutura do código
 
-Sem TURN, chamadas entre redes sem caminho direto **não conectam** — o app
-detecta e explica. O relay só transporta tráfego **cifrado**: a criptografia
-ponta a ponta e o SAS continuam valendo.
-
-**Em uso: coturn próprio na Oracle Cloud** (São Paulo, máquina do nível Always
-Free; até 10 TB de saída por mês). Dois roteiros criam tudo do zero e podem rodar
-de novo sem duplicar nada:
-
-```bash
-oci setup bootstrap                     # uma vez: login no navegador
-bash infra/oracle/criar.sh              # rede, portas, máquina e IP fixo
-bash infra/oracle/instalar-coturn.sh    # coturn, firewall e atualizações automáticas
+```text
+src/
+├── app/            páginas (início, sala, painel, privacidade) e rotas da API
+├── components/     telas: CallScreen (a dois), TurmaScreen (grupo), PreCall, Marker, ChatPanel
+└── lib/
+    ├── client/     chamada, gravação, sinalização, arquivos e código de segurança
+    ├── server/     banco, senhas e autorização do modo grupo
+    └── shared/     regras puras, testáveis sem navegador
+infra/oracle/       roteiros das máquinas da Oracle
+scripts/            testes com navegador e medições
+tests/              testes de regras, de API e do site publicado
 ```
 
-O segundo gera o segredo em `~/.oci/meet-relay.secret` (fora do repositório). No app:
+No código, "turma" é o nome interno do modo grupo.
 
-```
-TURN_URL=turn:<ip>:3478,turn:<ip>:3478?transport=tcp,turn:<ip>:443,turn:<ip>:443?transport=tcp
-TURN_SECRET=<conteúdo do arquivo>
-```
+## Licença e autor
 
-O app nunca entrega o segredo: assina com ele um usuário que vence em 24 horas.
-O relay recusa redes internas e o serviço de metadados da nuvem.
+Código aberto sob a licença [MIT](LICENSE). Você pode usar, adaptar e publicar a sua versão, mantendo o aviso de
+autoria. O modelo de citação está em [NOTICE.md](NOTICE.md).
 
-- **Servidor reserva:** o nível gratuito dá duas máquinas pequenas. Rode os dois
-  roteiros com `meet-relay-2` no fim (`criar.sh meet-relay-2` e depois
-  `instalar-coturn.sh meet-relay-2`) e acrescente os endereços dela em `TURN_URL`; o
-  segredo é o mesmo. O navegador recebe os dois e usa o que estiver vivo. As duas ficam
-  na mesma região: se São Paulo inteira cair, só as chamadas com caminho direto seguem.
-- **Sem vaga na Oracle:** `bash infra/oracle/pedir-a1.sh` deixa o servidor pedindo as
-  máquinas gratuitas que faltam, a reserva e a ARM (2 OCPU, 12 GB), até sair vaga; `estado` mostra como está, `encerrar` para.
-- **Ociosidade:** a Oracle pode recolher máquinas gratuitas paradas por 7 dias.
-  Se acontecer, rode os dois roteiros de novo e confira se o IP mudou; chamadas
-  com caminho direto continuam funcionando sem o relay.
-- **Sem TLS:** a porta 443 atende TURN comum. Uma rede que inspeciona o tráfego e
-  só aceita HTTPS verdadeiro ainda pode bloquear.
-- **Outro provedor:** `TURN_URL`, `TURN_USERNAME` e `TURN_CREDENTIAL`, sem `TURN_SECRET`.
-
-Valide antes de publicar, direto no servidor, e depois pelo site:
-
-```bash
-TURN_URL=... TURN_SECRET_FILE=~/.oci/meet-relay.secret node scripts/turn-check.mjs
-APP=https://meet2026.vercel.app node scripts/turn-check.mjs
-```
-
-## Privacidade honesta
-
-O conteúdo (áudio/vídeo/foto/nome/mensagens/arquivos) é ponta a ponta e
-verificável pelo código de segurança lido em voz alta. O servidor vê apenas
-metadados de sinalização (horário, duração aproximada, IPs) — nunca o conteúdo;
-um relay TURN vê apenas pacotes cifrados. Sem relay-only ativo, cada participante
-vê o IP do outro. Nada é persistido: mensagens e arquivos morrem com a aba.
-Versão em linguagem leiga: [/privacidade](https://meet2026.vercel.app/privacidade).
-
-## Histórico e ideias anotadas
-
-O roadmap de 04/09/2026 foi entregue por completo: chat de texto (v1.6.0),
-apresentação de tela (v1.7.0), arquivos nas mensagens (v1.8.0), tela cheia e
-cartão na home (v1.9.0), prévia sem espelho (v1.9.2). Os pontos de extensão
-continuam prontos: novos recursos entram como handlers do canal direto, tracks
-por propósito e painéis novos, sem retrabalho na sinalização.
+Criado por **Ary Ribeiro** · [LinkedIn](https://www.linkedin.com/in/aryribeiro) · [GitHub](https://github.com/aryribeiro)
