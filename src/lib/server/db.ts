@@ -92,7 +92,14 @@ export function ensureSchema(): Promise<void> {
       "write",
     );
     // Colunas que vieram depois das tabelas: na segunda vez elas já existem.
-    for (const column of ["classes ADD COLUMN entry_locked", "classes ADD COLUMN chat_locked", "class_people ADD COLUMN joined"]) {
+    // Reunião marcada: `scheduled_at` = data e hora (0 = na hora); `started` = o admin já iniciou.
+    for (const column of [
+      "classes ADD COLUMN entry_locked",
+      "classes ADD COLUMN chat_locked",
+      "class_people ADD COLUMN joined",
+      "rooms ADD COLUMN scheduled_at",
+      "rooms ADD COLUMN started",
+    ]) {
       await c.execute(`ALTER TABLE ${column} INTEGER NOT NULL DEFAULT 0`).catch((err: unknown) => {
         if (!/duplicate column/i.test(String(err))) throw err;
       });
@@ -165,12 +172,12 @@ export async function lazyCleanup(): Promise<void> {
     [
       {
         sql: `DELETE FROM signals WHERE room_id IN (
-                SELECT id FROM rooms WHERE status = 'ended' OR expires_at < ? OR created_at < ?
+                SELECT id FROM rooms WHERE status = 'ended' OR expires_at < ? OR MAX(created_at, scheduled_at) < ?
               ) OR room_id NOT IN (SELECT id FROM rooms)`,
         args: [now, now - ROOM_MAX_LIFE_MS],
       },
       {
-        sql: `DELETE FROM rooms WHERE status = 'ended' OR expires_at < ? OR created_at < ?`,
+        sql: `DELETE FROM rooms WHERE status = 'ended' OR expires_at < ? OR MAX(created_at, scheduled_at) < ?`,
         args: [now, now - ROOM_MAX_LIFE_MS],
       },
       { sql: `DELETE FROM classes WHERE room_id NOT IN (SELECT id FROM rooms)`, args: [] },

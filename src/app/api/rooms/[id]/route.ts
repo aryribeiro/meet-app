@@ -6,7 +6,7 @@ export const runtime = "nodejs";
 
 /**
  * Informação pública mínima da sala (para a tela de pré-chamada do convidado):
- * existe? pede senha? ainda tem vaga? é turma? Nada além disso vaza sem token.
+ * existe? pede senha? ainda tem vaga? é turma? para quando está marcada e se já começou? Nada além disso vaza sem token.
  */
 export async function GET(
   _req: Request,
@@ -15,7 +15,7 @@ export async function GET(
   await prepare();
   const { id } = await ctx.params;
   const res = await db().execute({
-    sql: `SELECT password_hash, guest_token, status, expires_at FROM rooms WHERE id = ?`,
+    sql: `SELECT password_hash, guest_token, status, expires_at, scheduled_at, started FROM rooms WHERE id = ?`,
     args: [id],
   });
   const row = res.rows[0];
@@ -27,5 +27,7 @@ export async function GET(
     requiresPassword: row["password_hash"] !== null,
     seatTaken: row["guest_token"] !== null,
     turma: (await turmaState(id)) !== null,
+    scheduledAt: Number(row["scheduled_at"]),
+    started: Number(row["started"]) === 1,
   });
 }

@@ -9,6 +9,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { PreCall, type PreCallResult } from "@/components/PreCall";
 import { CallScreen } from "@/components/CallScreen";
+import { WaitingRoom } from "@/components/WaitingRoom";
 import { useWebRTCCall } from "@/lib/client/useWebRTCCall";
 import { fetchIceServers } from "@/lib/client/signaling";
 import { fetchRetry, waitRetry } from "@/lib/client/retry";
@@ -21,6 +22,9 @@ interface RoomInfo {
   requiresPassword: boolean;
   seatTaken: boolean;
   turma: boolean;
+  /** Data e hora marcadas; 0 = reunião criada para já. */
+  scheduledAt: number;
+  started: boolean;
 }
 
 export interface TurmaSession {
@@ -42,6 +46,7 @@ interface JoinedSession {
 type PageState =
   | { phase: "loading"; retrying?: boolean }
   | { phase: "gone" }
+  | { phase: "waiting"; info: RoomInfo; relayAvailable: boolean }
   | { phase: "precall"; info: RoomInfo; relayAvailable: boolean; error: string | null; refusals: number }
   | { phase: "call"; session: JoinedSession }
   | { phase: "turma"; session: TurmaSession; profile: PreCallResult; key: string; visit: number }
@@ -208,7 +213,9 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
           if (roomRes.ok) {
             const info = (await roomRes.json()) as RoomInfo;
             const ice = (await iceRes.json().catch(() => null)) as { relayAvailable?: boolean } | null;
-            return setState({ phase: "precall", info, relayAvailable: Boolean(ice?.relayAvailable), error: null, refusals: 0 });
+            const relayAvailable = Boolean(ice?.relayAvailable);
+            if (info.scheduledAt && !match) return setState({ phase: "waiting", info, relayAvailable });
+            return setState({ phase: "precall", info, relayAvailable, error: null, refusals: 0 });
           }
         } catch {
           // sem internet
@@ -249,6 +256,17 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
     stay.current++;
     setState({ phase: "turma-end", title, body });
   }, []);
+  const enterMarked = useCallback(
+    () => setState((prev) => (prev.phase === "waiting" ? { ...prev, phase: "precall", error: null, refusals: 0 } : prev)),
+    [],
+  );
+  const markedGone = useCallback(
+    (started: boolean) =>
+      started
+        ? endTurma("Esta reunião já aconteceu", "Ela foi encerrada pelo admin, e o link deixou de funcionar. Até a próxima!")
+        : endTurma("Esta reunião não está mais marcada", "Fale com quem convidou você para saber a nova data."),
+    [endTurma],
+  );
   /** A ligação caiu: pede outra entrada até conseguir, com a tela, a câmera e as mensagens no lugar. */
   const comeBack = useCallback(
     async (profile: PreCallResult) => {
@@ -379,9 +397,13 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
     return (
       <EndCard
         title="Este link não vale mais"
-        body="A sala não existe, expirou ou já foi encerrada. Peça um convite novo para conversar."
+        body="A reunião já aconteceu, foi encerrada ou o convite venceu. Para participar de outra, peça um link novo."
       />
     );
+  }
+  if (state.phase === "waiting") {
+    const { scheduledAt, started } = state.info;
+    return <WaitingRoom roomId={id} scheduledAt={scheduledAt} started={started} onEnter={enterMarked} onGone={markedGone} />;
   }
   if (state.phase === "turma-end") return <EndCard title={state.title} body={state.body} />;
   if (state.phase === "turma") {

@@ -7,7 +7,11 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Footer } from "@/components/Footer";
 import { fetchRetry } from "@/lib/client/retry";
-import { forgetMeeting, keepMeeting, openMeeting, type CreatedRoom } from "@/lib/client/openMeeting";
+import { CopyButton } from "@/components/CopyButton";
+import { MarkedMeetings, type Marked } from "@/components/MarkedMeetings";
+import { Swap } from "@/components/Swap";
+import { canSchedule, clock, fieldValue, longDay, SCHEDULE_MAX_MS } from "@/lib/shared/schedule";
+import { forgetMeeting, keepKey, keepMeeting, openMeeting, pruneKeys, type CreatedRoom } from "@/lib/client/openMeeting";
 
 const SESSION_KEY = "meet-operator-session";
 
@@ -23,7 +27,12 @@ export default function PanelPage() {
   const [found, setFound] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [copiedWhich, setCopiedWhich] = useState<"host" | "guest" | null>(null);
+  const [copied, setCopied] = useState(false);
+  /** Marcar para outro dia; `when` é o valor do campo de data e hora. */
+  const [later, setLater] = useState(false);
+  const [when, setWhen] = useState("");
+  const [marked, setMarked] = useState<Marked[]>([]);
+  const scheduledAt = turma && later ? new Date(when).getTime() : 0;
 
   useEffect(() => {
     try {
@@ -49,6 +58,28 @@ export default function PanelPage() {
       left = true;
     };
   }, [session, mustChange]);
+
+  const loadMarked = useCallback(async () => {
+    if (!session) return;
+    const res = await fetchRetry("/api/rooms/marcadas", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: session }),
+    }).catch(() => null);
+    const list = res?.ok ? ((await res.json().catch(() => null)) as { marcadas?: Marked[] } | null)?.marcadas : null;
+    if (!list) return;
+    pruneKeys(list.map((m) => m.roomId));
+    setMarked(list);
+  }, [session]);
+
+  // Ao voltar para o painel, a que acabou já saiu da lista.
+  useEffect(() => {
+    if (!session || mustChange) return;
+    void loadMarked();
+    const back = () => void loadMarked();
+    window.addEventListener("focus", back);
+    return () => window.removeEventListener("focus", back);
+  }, [session, mustChange, loadMarked]);
 
   const login = useCallback(async () => {
     setBusy(true);
@@ -116,7 +147,7 @@ export default function PanelPage() {
       const res = await fetchRetry("/api/rooms", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ token: session, turma, ...(roomPassword ? { roomPassword } : {}) }),
+        body: JSON.stringify({ token: session, turma, ...(scheduledAt ? { scheduledAt } : {}), ...(roomPassword ? { roomPassword } : {}) }),
       });
       const data = (await res.json().catch(() => null)) as
         | (CreatedRoom & { error?: string })
@@ -144,15 +175,23 @@ export default function PanelPage() {
         turma: data.turma,
         key: Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join(""),
       };
+      setRoomPassword("");
+      if (scheduledAt) {
+        keepKey(room.roomId, room.key);
+        setWhen("");
+        setLater(false);
+        setMessage(`Reunião marcada: ${longDay(scheduledAt)}, às ${clock(scheduledAt)}. Os links estão em "Reuniões marcadas".`);
+        await loadMarked();
+        return;
+      }
       keepMeeting(room);
       setCreated(room);
-      setRoomPassword("");
     } catch {
       setMessage("Sem resposta do servidor. Verifique sua internet e tente de novo.");
     } finally {
       setBusy(false);
     }
-  }, [session, roomPassword, turma]);
+  }, [session, roomPassword, turma, scheduledAt, loadMarked]);
 
   const origin = typeof window !== "undefined" ? window.location.origin : "";
   // Link do anfitrião: token no fragmento (#k=) — não vai para logs de servidor.
@@ -161,10 +200,10 @@ export default function PanelPage() {
     ? `${origin}/sala/${created.roomId}${created.turma ? `#s=${created.key}` : ""}`
     : "";
 
-  function copy(text: string, which: "host" | "guest") {
-    void navigator.clipboard.writeText(text).then(() => {
-      setCopiedWhich(which);
-      setTimeout(() => setCopiedWhich(null), 2000);
+  function copyGuest() {
+    void navigator.clipboard.writeText(guestLink).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
     });
   }
 
@@ -261,6 +300,34 @@ export default function PanelPage() {
                   </button>
                 ))}
               </div>
+              {turma && (
+                <div className="flex gap-2">
+                  {[false, true].map((l) => (
+                    <button
+                      key={String(l)}
+                      type="button"
+                      aria-pressed={later === l}
+                      onClick={() => setLater(l)}
+                      className={`flex-1 rounded-lg border px-3 py-2 text-sm font-medium transition ${later === l ? "border-[color:var(--color-brand)] bg-[color:var(--color-brand-soft)]" : "border-[color:var(--color-line)] text-[color:var(--color-ink-dim)]"}`}
+                    >
+                      {l ? "📅 Marcar dia e hora" : "▶️ Começar agora"}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {turma && later && (
+                <label className="block space-y-1 text-sm">
+                  <span className="font-semibold">Dia e hora da reunião:</span>
+                  <input
+                    type="datetime-local"
+                    value={when}
+                    min={fieldValue(Date.now())}
+                    max={fieldValue(Date.now() + SCHEDULE_MAX_MS)}
+                    onChange={(e) => setWhen(e.target.value)}
+                    className={`${inputClass} [color-scheme:dark]`}
+                  />
+                </label>
+              )}
               <input
                 type="text"
                 value={roomPassword}
@@ -271,10 +338,10 @@ export default function PanelPage() {
               <button
                 type="button"
                 onClick={() => void createRoom()}
-                disabled={busy || (roomPassword.length > 0 && roomPassword.length < 4)}
+                disabled={busy || (roomPassword.length > 0 && roomPassword.length < 4) || (turma && later && !canSchedule(scheduledAt, Date.now()))}
                 className={`${buttonClass} w-full`}
               >
-                {busy ? "Criando…" : "Criar reunião"}
+                {turma && later ? (busy ? "Marcando…" : "Marcar reunião") : busy ? "Criando…" : "Criar reunião"}
               </button>
 
               {created && (
@@ -298,22 +365,7 @@ export default function PanelPage() {
                       >
                         Entrar
                       </a>
-                      <button
-                        type="button"
-                        onClick={() => copy(hostLink, "host")}
-                        title={copiedWhich === "host" ? "Copiado!" : "Copiar meu link"}
-                        aria-label={copiedWhich === "host" ? "Copiado!" : "Copiar meu link"}
-                        className="flex w-11 shrink-0 items-center justify-center rounded-lg border border-[color:var(--color-line)] transition hover:bg-[color:var(--color-panel-2)]"
-                      >
-                        {copiedWhich === "host" ? (
-                          <span className="text-[color:var(--color-ok)]">✓</span>
-                        ) : (
-                          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden>
-                            <rect x="9" y="9" width="12" height="12" rx="2" />
-                            <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
-                          </svg>
-                        )}
-                      </button>
+                      <CopyButton text={hostLink} title="Copiar meu link" />
                     </div>
                   </div>
                   <div className="space-y-1">
@@ -324,10 +376,10 @@ export default function PanelPage() {
                       <input readOnly value={guestLink} className={`${inputClass} text-xs`} />
                       <button
                         type="button"
-                        onClick={() => copy(guestLink, "guest")}
+                        onClick={copyGuest}
                         className="shrink-0 rounded-lg border border-[color:var(--color-line)] px-3 text-sm transition hover:bg-[color:var(--color-panel-2)]"
                       >
-                        {copiedWhich === "guest" ? "Copiado!" : "Copiar"}
+                        <Swap on={copied} yes="Copiado!" no="Copiar" />
                       </button>
                     </div>
                   </div>
@@ -344,6 +396,8 @@ export default function PanelPage() {
                 </div>
               )}
             </div>
+
+            <MarkedMeetings list={marked} onChange={() => void loadMarked()} />
 
             <details className="rounded-2xl border border-[color:var(--color-line)] bg-[color:var(--color-panel)] p-6">
               <summary className="cursor-pointer font-semibold">Trocar minha senha</summary>

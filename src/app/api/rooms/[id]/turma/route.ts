@@ -20,7 +20,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 
   const [res, turma] = await Promise.all([
     db().execute({
-      sql: `SELECT password_hash, password_salt, host_token, status, expires_at FROM rooms WHERE id = ?`,
+      sql: `SELECT password_hash, password_salt, host_token, status, expires_at, scheduled_at, started FROM rooms WHERE id = ?`,
       args: [id],
     }),
     turmaState(id),
@@ -33,6 +33,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   const token = body["token"];
   if (token !== undefined && token !== row["host_token"]) return unauthorized();
   const role = token === undefined ? "aluno" : "professor";
+  if (role === "aluno" && Number(row["scheduled_at"]) > 0 && Number(row["started"]) !== 1) {
+    return json({ error: "O admin ainda não iniciou a reunião. Aguarde mais um pouco." }, 403);
+  }
   if (role === "aluno" && row["password_hash"] !== null) {
     const password = body["password"];
     if (typeof password !== "string" || !password) return badRequest("Esta sala pede senha.");
@@ -57,10 +60,11 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     student = { identity, micLocked: rule.micLocked };
   }
 
-  // Alguém entrou: vale o prazo da aula, não mais o do convite.
+  // Alguém entrou: vale o prazo da aula, não mais o do convite. Marcada, conta da data: o admin
+  // pode abrir dias antes, para conferir, sem o link morrer. É a entrada dele que a inicia.
   await db().execute({
-    sql: `UPDATE rooms SET expires_at = created_at + ? WHERE id = ?`,
-    args: [ROOM_MAX_LIFE_MS, id],
+    sql: `UPDATE rooms SET expires_at = MAX(created_at, scheduled_at) + ?, started = MAX(started, ?) WHERE id = ?`,
+    args: [ROOM_MAX_LIFE_MS, role === "professor" ? 1 : 0, id],
   });
   return json({
     url: server.url,

@@ -41,6 +41,7 @@ O administrador escolhe o modo ao criar a reunião.
 | Câmera | até 1080p a 30 quadros por segundo | administrador em 720p, convidado em 360p |
 | Tela apresentada | até 1080p, pelos dois lados | até 1080p para os convidados, só pelo administrador |
 | Gravação, marcador, legendas, foto do grupo, cronômetro | não | sim |
+| Reunião marcada para outro dia | não | sim |
 | Mensagens e arquivos | sim | sim |
 
 ## Como usar
@@ -57,6 +58,22 @@ O administrador escolhe o modo ao criar a reunião.
 6. Confira a câmera e o microfone, digite seu nome e entre.
 
 Cada link vale para uma reunião. Ele vence se ninguém entrar em 1 hora, e a reunião dura no máximo 24 horas.
+
+<details>
+<summary><b>Como marcar uma reunião para outro dia</b></summary>
+
+1. No painel, escolha **Evento / Reunião / Aula** e depois **Marcar dia e hora**.
+2. Escolha a data e a hora, até um ano à frente, e clique em **Marcar reunião**.
+3. Em **Reuniões marcadas**, copie o link dos convidados e envie.
+4. No dia, clique em **Iniciar como admin**. A reunião começa quando você entra.
+
+Quem abre o convite antes vê a data, a hora e o link para repassar, sem botão de entrar. Quando você inicia, a página avisa
+sozinha e o botão **Entrar** aparece. Quando você encerra, o link deixa de valer e a reunião sai do banco.
+
+Os links ficam guardados só no navegador em que você marcou, porque a chave da reunião não passa pelo servidor. Para iniciar por
+outro aparelho, copie antes o seu link de admin. Se ninguém iniciar, o convite vence 24 horas depois da hora marcada.
+
+</details>
 
 <details>
 <summary><b>Como apresentar a tela, com som</b></summary>
@@ -100,7 +117,7 @@ Com a imagem parada, o arquivo fica bem menor.
 
 ### Para o convidado
 
-1. Abra o link recebido, no computador ou no celular.
+1. Abra o link recebido, no computador ou no celular. Se a reunião estiver marcada para outro dia, a página mostra a data e a hora, e o botão **Entrar** aparece quando o administrador iniciar.
 2. Permita o uso da câmera e do microfone.
 3. Digite seu nome. A foto é opcional e aparece quando sua câmera para.
 4. Se a sala tiver senha, digite-a e clique em **Entrar na reunião**.
@@ -465,6 +482,7 @@ Por padrão, os testes de chamada usam `http://localhost:3000`. Para outro ender
 | `e2e-1080.mjs` | 1080p medido entre computadores e com celular |
 | `e2e-ciclo.mjs` | começo, espera e fim da conversa a dois |
 | `e2e-insiste.mjs` | novas tentativas quando o servidor falha |
+| `e2e-marcada.mjs` | reunião marcada, do painel ao fim (exige banco descartável) |
 | `e2e-painel.mjs` | painel do administrador |
 | `e2e-turma-arquivos.mjs` | arquivos e `Ctrl+V` |
 | `e2e-turma-camera.mjs` | ligar, desligar e trocar a câmera |

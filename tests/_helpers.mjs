@@ -44,7 +44,7 @@ export function summary(title) {
  * Cria uma sala DIRETO no Turso (credenciais do .env): os testes de chamada não
  * dependem da senha do operador, que o dono do app troca no primeiro uso.
  */
-export async function createRoomViaDb(roomPassword = null, { turma = false } = {}) {
+export async function createRoomViaDb(roomPassword = null, { turma = false, scheduledAt = 0 } = {}) {
   const db = createClient({
     url: process.env.TURSO_DATABASE_URL,
     authToken: process.env.TURSO_AUTH_TOKEN,
@@ -63,9 +63,9 @@ export async function createRoomViaDb(roomPassword = null, { turma = false } = {
   }
   await db.execute({
     sql: `INSERT INTO rooms (id, password_hash, password_salt, host_token, guest_token,
-            status, created_at, last_activity, expires_at)
-          VALUES (?, ?, ?, ?, NULL, 'open', ?, ?, ?)`,
-    args: [roomId, hash, salt, hostToken, now, now, now + 60 * 60 * 1000],
+            status, created_at, last_activity, expires_at, scheduled_at)
+          VALUES (?, ?, ?, ?, NULL, 'open', ?, ?, ?, ?)`,
+    args: [roomId, hash, salt, hostToken, now, now, scheduledAt ? scheduledAt + 24 * 60 * 60 * 1000 : now + 60 * 60 * 1000, scheduledAt],
   });
   if (turma) await db.execute({ sql: "INSERT INTO classes (room_id) VALUES (?)", args: [roomId] });
   db.close();

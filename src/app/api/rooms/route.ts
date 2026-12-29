@@ -9,7 +9,8 @@ import {
   unauthorized,
 } from "@/lib/server/http";
 import { turmaServer } from "@/lib/server/turma";
-import { ROOM_WAIT_MS } from "@/lib/shared/constants";
+import { ROOM_MAX_LIFE_MS, ROOM_WAIT_MS } from "@/lib/shared/constants";
+import { canSchedule } from "@/lib/shared/schedule";
 
 export const runtime = "nodejs";
 
@@ -38,6 +39,12 @@ export async function POST(req: Request): Promise<Response> {
   const turma = body["turma"] === true;
   if (turma && !turmaServer()) return json({ error: "O servidor de reuniões não está configurado." }, 503);
 
+  const asked = body["scheduledAt"];
+  if (asked !== undefined && !(turma && canSchedule(asked, Date.now()))) {
+    return badRequest("Escolha um dia e uma hora que ainda não passaram, até um ano à frente.");
+  }
+  const scheduledAt = asked === undefined ? 0 : Number(asked);
+
   let passwordHash: string | null = null;
   let passwordSalt: string | null = null;
   if (typeof roomPassword === "string" && roomPassword.length >= 4) {
@@ -52,9 +59,9 @@ export async function POST(req: Request): Promise<Response> {
   const room = {
     sql: `INSERT INTO rooms
             (id, password_hash, password_salt, host_token, guest_token, status,
-             created_at, last_activity, expires_at)
-          VALUES (?, ?, ?, ?, NULL, 'open', ?, ?, ?)`,
-    args: [id, passwordHash, passwordSalt, hostToken, now, now, now + ROOM_WAIT_MS],
+             created_at, last_activity, expires_at, scheduled_at)
+          VALUES (?, ?, ?, ?, NULL, 'open', ?, ?, ?, ?)`,
+    args: [id, passwordHash, passwordSalt, hostToken, now, now, scheduledAt ? scheduledAt + ROOM_MAX_LIFE_MS : now + ROOM_WAIT_MS, scheduledAt],
   };
   await db().batch(
     turma ? [room, { sql: "INSERT INTO classes (room_id) VALUES (?)", args: [id] }] : [room],

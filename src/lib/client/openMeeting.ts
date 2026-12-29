@@ -30,6 +30,37 @@ export function forgetMeeting(): void {
   }
 }
 
+const KEYS = "meet-chaves";
+
+function keys(): Record<string, string> {
+  try {
+    return (JSON.parse(localStorage.getItem(KEYS) ?? "null") as Record<string, string> | null) ?? {};
+  } catch {
+    return {};
+  }
+}
+
+/** Reunião marcada: a chave dela fica neste navegador até o dia chegar. */
+export function keepKey(roomId: string, key: string): void {
+  try {
+    localStorage.setItem(KEYS, JSON.stringify({ ...keys(), [roomId]: key }));
+  } catch {
+    // sem armazenamento: valem os links copiados
+  }
+}
+
+export const keyOf = (roomId: string): string | null => keys()[roomId] ?? null;
+
+/** Esquece as chaves das reuniões que já acabaram. */
+export function pruneKeys(open: readonly string[]): void {
+  const kept = Object.entries(keys()).filter(([id]) => open.includes(id));
+  try {
+    localStorage.setItem(KEYS, JSON.stringify(Object.fromEntries(kept)));
+  } catch {
+    // sem armazenamento, não há o que esquecer
+  }
+}
+
 /** A reunião guardada, se o servidor confirmar que ela continua aberta. */
 export async function openMeeting(): Promise<CreatedRoom | null> {
   try {
