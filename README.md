@@ -228,7 +228,7 @@ apresenta e, no modo grupo, da máquina da Oracle. A Vercel pesa na abertura da 
 
 **Tecnologias:** Next.js 15 · React 19 · TypeScript · Tailwind CSS 4 · WebRTC · LiveKit · coturn · Caddy · Turso
 
-## As duas máquinas da Oracle
+## As duas máquinas gratuitas da Oracle
 
 As duas são do mesmo modelo gratuito e ficam em São Paulo. A diferença está no trabalho de cada uma.
 
@@ -261,7 +261,7 @@ pessoa para não estragar a reunião de quem já entrou.
 **O que a reserva não cobre:** as duas máquinas estão na mesma região e, hoje, no mesmo grupo de
 equipamentos físicos. Uma falha grande em São Paulo pode atingir as duas.
 
-**Próximo passo:** a máquina ARM gratuita, com 2 OCPU e 2 GB. A configuração já prevê até 45 pessoas nela,
+**Próximo passo:** a máquina ARM gratuita, com 2 OCPU e 12 GB. A configuração já prevê até 45 pessoas nela,
 número ainda não testado. Falta a Oracle ter vaga, e o roteiro `pedir-a1.sh` segue pedindo.
 
 ## Instale o seu
