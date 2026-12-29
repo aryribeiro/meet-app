@@ -74,9 +74,9 @@ try {
   check("letra e bolinha grandes, na proporção do palco", letter >= stage.height * 0.044 && face.height >= stage.height * 0.11);
   await admin.screenshot({ path: join(OUT, "legenda-pc.png") });
   check("outro convidado não é interrompido pela conversa", (await lucas.locator("[data-turma-caption]").count()) === 0);
-  await gone(first, 12000);
+  await gone(first, 20000);
   const shown = (Date.now() - t0) / 1000;
-  check("e some sozinha, no tempo de ler", shown > 5 && shown < 8, `${shown.toFixed(1)} s`);
+  check("e some sozinha, no tempo de ler", shown > 10 && shown < 14, `${shown.toFixed(1)} s`);
   await say(ana, "@admin Posso ligar o microfone?");
   await seen(caption(admin, "Posso ligar"));
   const second = await portrait(caption(admin, "Posso ligar"));
@@ -141,8 +141,8 @@ try {
   await say(admin, "Vai sim, mando o link.");
   await admin.waitForTimeout(1500);
   const answered = at();
-  // A pergunta longa fica quase 12 s.
-  await admin.waitForTimeout(12000);
+  // A pergunta longa fica quase 20 s.
+  await admin.waitForTimeout(20000);
   const quiet = at();
   await admin.waitForTimeout(1500);
   await button(admin, "Parar de gravar").click();

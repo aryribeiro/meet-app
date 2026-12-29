@@ -148,13 +148,18 @@ try {
   console.log("— O convidado cai —");
   await button(lucas, "Abrir meu microfone").click();
   await seen(button(lucas, "Desligar meu microfone"));
+  await button(lucas, "Levantar a mão").click();
+  await seen(admin.locator('[data-turma-hands="1"]'));
   await lucas.waitForTimeout(1000);
   await net(lucas, false);
   await lucas.waitForTimeout(OUTAGE_MS);
+  await button(ana, "Levantar a mão").click();
   await net(lucas, true);
   check("o convidado volta sozinho", (await connected(lucas, 45000)) && (await count(admin, 3)));
   check("e o microfone que estava aberto continua aberto", await seen(button(lucas, "Desligar meu microfone")));
   check("o admin vê o convidado de novo", await moving(admin, "Lucas"));
+  const turn = (name, n) => seen(admin.locator("[data-turma-tile]", { hasText: name }).locator(`[data-turma-turn="${n}"]`));
+  check("e a mão dele continua na frente de quem levantou depois", (await turn("Lucas", 1)) && (await turn("Ana", 2)));
 
   console.log("— Encerrada durante a queda —");
   await net(lucas, false);

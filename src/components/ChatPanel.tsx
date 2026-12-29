@@ -7,6 +7,7 @@
 // tipo já chegam validados pelo hook. Nada é persistido — a lista morre com a aba.
 import { useEffect, useRef, useState } from "react";
 import { FileBody, useFileTray } from "@/components/ChatFiles";
+import { Swap } from "@/components/Swap";
 import type { ChatMessage } from "@/lib/shared/chat";
 import { CHAT_MAX_CHARS, FILE_MAX_BYTES } from "@/lib/shared/constants";
 
@@ -63,7 +64,7 @@ function Message({ msg, peerName }: { msg: ChatMessage; peerName: string }) {
             className="opacity-0 transition hover:underline focus:opacity-100 group-hover:opacity-100"
             aria-label="Copiar mensagem"
           >
-            {copied ? "copiado" : "copiar"}
+            <Swap on={copied} yes="copiado" no="copiar" />
           </button>
         )}
       </div>

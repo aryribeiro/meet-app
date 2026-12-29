@@ -11,6 +11,7 @@
 // tamanho em que foi capturado. Em telas estreitas (celular em pé) os tiles
 // empilham em coluna, um sobre o outro, mantendo o 16:9.
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Swap } from "@/components/Swap";
 import type { UseWebRTCCallResult } from "@/lib/client/useWebRTCCall";
 import {
   TIER_PROFILES,
@@ -242,7 +243,7 @@ function WaitingTile({
             }}
             className="rounded-lg bg-[color:var(--color-brand)] px-4 py-2 text-sm font-semibold text-white"
           >
-            {copied ? "Copiado!" : "Copiar convite"}
+            <Swap on={copied} yes="Copiado!" no="Copiar convite" />
           </button>
         </div>
       )}

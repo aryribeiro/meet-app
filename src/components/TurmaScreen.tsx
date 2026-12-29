@@ -15,10 +15,11 @@ import { canRecord } from "@/lib/client/turmaMedia";
 import { CamIcon } from "@/components/CamIcon";
 import { MarkSheet, MarkerMenu, MenuIcon, useMarker } from "@/components/Marker";
 import { DevicePicker } from "@/components/DevicePicker";
+import { Swap } from "@/components/Swap";
 import { listDevices } from "@/lib/client/media";
 import { FileBody, useFileTray } from "@/components/ChatFiles";
 import { CHAT_MAX_CHARS, FILE_MAX_BYTES } from "@/lib/shared/constants";
-import { callsAdmin, captionsAt, withoutCall } from "@/lib/shared/turma";
+import { callsAdmin, captionsAt, handQueue, withoutCall } from "@/lib/shared/turma";
 import { isPortrait, shownLines } from "@/lib/shared/video";
 
 /** Largura do palco: o que couber na altura. Celular deitado: a altura inteira. */
@@ -103,6 +104,7 @@ function PersonTile({
   big = false,
   fill = false,
   round = false,
+  turn = 0,
   actions,
   marks,
   onLines,
@@ -114,6 +116,8 @@ function PersonTile({
   fill?: boolean;
   /** Círculo só com a imagem: o nome já está em outro lugar. */
   round?: boolean;
+  /** Lugar na fila das mãos levantadas; 0 = fora dela. */
+  turn?: number;
   actions?: ReactNode;
   /** Marcador de tela, por cima da imagem. */
   marks?: ReactNode;
@@ -154,9 +158,14 @@ function PersonTile({
           <MicIcon off={!p.micOn} />
         </span>
       </div>}
-      {p.handAt > 0 && (
-        <span className="absolute left-1 top-1 rounded bg-black/70 px-1.5 text-lg" title="Mão levantada">
-          ✋
+      {/* Em cima do nome: o canto de cima é dos botões do admin, e no celular não cabem os dois. */}
+      {turn > 0 && (
+        <span
+          data-turma-turn={turn}
+          className="absolute bottom-6 left-1 rounded bg-black/70 px-1.5 text-lg font-bold leading-snug text-[color:var(--color-warn)] max-sm:bottom-5 max-sm:text-xs max-sm:leading-4"
+          title={`Mão levantada: número ${turn} da fila`}
+        >
+          ✋ {turn}
         </span>
       )}
       {/* Mesma área da imagem: em tela cheia, a janela pode não ser 16:9. */}
@@ -630,14 +639,11 @@ export function TurmaScreen({
   const me = people.find((p) => p.me);
   const professors = people.filter((p) => p.professor);
   // Quem levantou a mão primeiro vem primeiro; o resto fica na ordem de chegada, parado.
-  const students = useMemo(
-    () =>
-      people
-        .filter((p) => !p.professor)
-        .sort((a, b) => (a.handAt || Infinity) - (b.handAt || Infinity) || 0),
-    [people],
-  );
-  const hands = students.filter((p) => p.handAt).length;
+  const { students, hands } = useMemo(() => {
+    const guests = people.filter((p) => !p.professor);
+    const queue = handQueue(guests);
+    return { students: [...queue, ...guests.filter((p) => !p.handAt)], hands: queue.length };
+  }, [people]);
   const presenter = people.find((p) => p.screen);
   const canOpenMic = professor || Boolean(me?.micAllowed);
   const canPresent = professor && typeof navigator.mediaDevices.getDisplayMedia === "function";
@@ -704,7 +710,7 @@ export function TurmaScreen({
             p.micAllowed ? "bg-black/70 hover:bg-black" : "bg-[color:var(--color-danger)]/80 hover:brightness-110"
           }`}
         >
-          {p.micAllowed ? "Mutar" : "Liberar"}
+          <Swap on={p.micAllowed} yes="Mutar" no="Liberar" />
         </button>
         <button
           type="button"
@@ -754,13 +760,15 @@ export function TurmaScreen({
     <TextButton
       icon={recordingSince === null ? <span className="text-[color:var(--color-danger)]">●</span> : "■"}
       label={
-        recordingSince === null ? (
-          <>
-            <span className="text-[color:var(--color-danger)]">●</span> Gravar
-          </>
-        ) : (
-          "Parar"
-        )
+        <Swap
+          on={recordingSince !== null}
+          yes="Parar"
+          no={
+            <>
+              <span className="text-[color:var(--color-danger)]">●</span> Gravar
+            </>
+          }
+        />
       }
       title={recordingSince === null ? "Gravar a reunião no meu computador" : "Parar de gravar"}
       alert={recordingSince !== null}
@@ -826,7 +834,7 @@ export function TurmaScreen({
     </div>
   );
   const timer = professor && stopwatch.since !== null && (
-    <span role="timer" aria-label="Cronômetro" className="font-semibold tabular-nums">
+    <span role="timer" aria-label="Cronômetro" className="font-bold tabular-nums text-[color:var(--color-ok)]">
       ⏱️ <Elapsed since={stopwatch.since} />
     </span>
   );
@@ -912,7 +920,7 @@ export function TurmaScreen({
             }
             className="rounded-lg border border-[color:var(--color-line)] px-3 py-1 hover:bg-[color:var(--color-panel-2)]"
           >
-            {copied ? "Copiado!" : "Copiar link dos convidados"}
+            <Swap on={copied} yes="Copiado!" no="Copiar link dos convidados" />
           </button>
           </div>
         )}
@@ -1020,14 +1028,14 @@ export function TurmaScreen({
         {chatButton}
         <TextButton
           icon="👥"
-          label={showClass ? "Ocultar" : "Mostrar"}
+          label={<Swap on={showClass} yes="Ocultar" no="Mostrar" />}
           title={showClass ? "Ocultar convidados" : "Mostrar convidados"}
           onClick={() => setShowClass(!showClass)}
         />
         {professor && (
           <TextButton
             icon={<MicIcon off={!micsLocked} />}
-            label={micsLocked ? "Liberar microfones" : "Mutar todos"}
+            label={<Swap on={micsLocked} yes="Liberar microfones" no="Mutar todos" />}
             title={micsLocked ? "Liberar microfones" : "Mutar todos"}
             alert={micsLocked}
             disabled={busy}
@@ -1037,7 +1045,7 @@ export function TurmaScreen({
         {professor && (
           <TextButton
             icon={chatLocked ? "🔓" : "🤐"}
-            label={chatLocked ? "Liberar chat" : "Travar chat"}
+            label={<Swap on={chatLocked} yes="Liberar chat" no="Travar chat" />}
             title={chatLocked ? "Liberar chat" : "Travar chat"}
             alert={chatLocked}
             disabled={busy}
@@ -1047,7 +1055,7 @@ export function TurmaScreen({
         {professor && (
           <TextButton
             icon={entryLocked ? "🔓" : "🔒"}
-            label={entryLocked ? "Abrir a entrada" : "Trancar a entrada"}
+            label={<Swap on={entryLocked} yes="Abrir a entrada" no="Trancar a entrada" />}
             title={entryLocked ? "Abrir a entrada" : "Trancar a entrada"}
             alert={entryLocked}
             disabled={busy}
@@ -1087,8 +1095,8 @@ export function TurmaScreen({
           aria-label="Convidados"
           className="grid grid-cols-[repeat(auto-fill,minmax(min(30%,150px),1fr))] gap-2 [&>*]:max-w-[320px]"
         >
-          {students.map((p) => (
-            <PersonTile key={p.id} p={p} mirror={mirror} actions={moderation(p)} />
+          {students.map((p, i) => (
+            <PersonTile key={p.id} p={p} mirror={mirror} turn={i < hands ? i + 1 : 0} actions={moderation(p)} />
           ))}
         </section>
       )}

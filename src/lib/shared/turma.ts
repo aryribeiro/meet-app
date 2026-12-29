@@ -236,10 +236,17 @@ export function recordLayout(screen: boolean, cameras: number): Box[] {
   return Array.from({ length: Math.min(cameras, 2) }, (_, i) => ({ x: i * width, y: (RECORD_HEIGHT - height) / 2, width, height }));
 }
 
+/** Mãos levantadas, na ordem de falar. O desempate é igual em todas as telas. */
+export const handQueue = <T extends { id: string; handAt: number }>(people: readonly T[]): T[] =>
+  people.filter((p) => p.handAt > 0).sort((a, b) => a.handAt - b.handAt || (a.id < b.id ? -1 : 1));
+
+/** Hora da mão levantada agora: sempre depois das que já estão na fila, mesmo com o relógio do aparelho atrasado. */
+export const handTime = (raised: readonly number[], now: number): number => Math.max(now, ...raised.map((at) => at + 1));
+
 const CAPTIONS_MAX = 3;
 /** Com fila, uma legenda dá lugar à próxima depois deste tempo. */
-const CAPTION_MIN_MS = 3000;
-const captionMs = (text: string) => Math.min(15_000, 5000 + 60 * text.length);
+const CAPTION_MIN_MS = 6000;
+const captionMs = (text: string) => Math.min(25_000, 10_000 + 80 * text.length);
 
 /**
  * Mensagens que estão passando como legenda em `now`, da mais antiga à mais nova. Depende só da

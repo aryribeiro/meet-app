@@ -108,7 +108,7 @@ Com a imagem parada, o arquivo fica bem menor.
 No modo grupo, você entra com o microfone desligado:
 
 - o botão do **microfone** abre sua voz, se o administrador não tiver mutado os convidados;
-- **✋** levanta a mão;
+- **✋** levanta a mão e mostra o seu lugar na fila;
 - **💬** abre as mensagens. Para falar com o administrador, marque **@admin** com o botão ao lado do campo; sem a marca, a mensagem vai só para os outros convidados;
 - **⛶** deixa a apresentação em tela cheia, também no celular.
 
@@ -185,7 +185,7 @@ No modo grupo, você entra com o microfone desligado:
 
 - O painel de mensagens é translúcido e fica por cima do palco, sem encolher a imagem. Para quem apresenta, ele vira uma coluna lateral.
 - O administrador recebe só o que os convidados marcam com **@admin**, para não se distrair com conversa paralela.
-- Com o painel escondido, as mensagens passam como legenda, com o nome e a foto de quem escreveu, e somem sozinhas.
+- Com o painel escondido, as mensagens passam como legenda, com o nome e a foto de quem escreveu, por 10 a 25 segundos, conforme o tamanho do texto. Quando chegam várias seguidas, cada uma fica pelo menos 6 segundos.
 - O administrador pode travar o chat. A trava é conferida também por quem recebe: burlar a própria página não adianta.
 
 </details>
@@ -195,7 +195,7 @@ No modo grupo, você entra com o microfone desligado:
 
 - Mutar todos ou uma pessoa, travar o chat, trancar a entrada e remover participantes.
 - As regras de microfone, tela e entrada valem no servidor. Recarregar a página não desfaz a decisão do administrador.
-- Mão levantada, com o total no canto do palco.
+- Fila das mãos levantadas: cada miniatura mostra o número da vez, e o total fica no canto do palco. Quem abaixa a mão sai, e os outros avançam sozinhos.
 - O rótulo "Admin:" é escrito pelo app e retirado do nome de quem tentar digitá-lo.
 - Foto do grupo: cada aparelho fotografa a própria câmera e envia a imagem cifrada ao administrador, que recebe um JPG único.
 - Cronômetro que só o administrador vê.
@@ -471,6 +471,7 @@ Por padrão, os testes de chamada usam `http://localhost:3000`. Para outro ender
 | `e2e-turma-celular.mjs` | celular em pé, deitado e em tela cheia |
 | `e2e-turma-chat.mjs` | posição das mensagens sobre o palco |
 | `e2e-turma-cronometro.mjs` | cronômetro e posição dos avisos |
+| `e2e-turma-fila.mjs` | fila das mãos levantadas e botões que não mudam de tamanho |
 | `e2e-turma-foto.mjs` | foto de perfil |
 | `e2e-turma-legendas.mjs` | mensagens como legenda, ao vivo e na gravação |
 | `e2e-turma-marca.mjs` | marcação @admin |

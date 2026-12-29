@@ -1,7 +1,7 @@
 // Regras puras do modo turma: nome mostrado e tamanho declarado no JPEG.
 import { backoff } from "../src/lib/shared/backoff.ts";
 import { check, summary } from "./_helpers.mjs";
-import { FACE_MAX_CHARS, callsAdmin, captionsAt, facePhoto, jpegSize, recordLayout, SCREEN_PACE, screenCapture, screenPace, screenSend, shelf, shownName, turmaSeal, withoutCall, wrapLines } from "../src/lib/shared/turma.ts";
+import { FACE_MAX_CHARS, callsAdmin, captionsAt, facePhoto, handQueue, handTime, jpegSize, recordLayout, SCREEN_PACE, screenCapture, screenPace, screenSend, shelf, shownName, turmaSeal, withoutCall, wrapLines } from "../src/lib/shared/turma.ts";
 
 const name = (raw, admin, want) => check(`${admin ? "admin" : "convidado"} "${raw}" aparece como "${want}"`, shownName(raw, admin) === want, shownName(raw, admin));
 name("Ary", true, "Ary");
@@ -71,22 +71,28 @@ check("arquivos: ao sair, tudo é solto", dropped.length === 5);
 
 const msg = (at, text = "oi") => ({ at, text });
 const on = (list, now) => captionsAt(list, now).map((c) => c.item.at).join();
-check("legenda: curta fica 5 s e some", on([msg(1000)], 1000) === "1000" && on([msg(1000)], 6000) === "1000" && on([msg(1000)], 6200) === "");
-check("legenda: longa fica mais, até 15 s", on([msg(0, "a".repeat(100))], 10900) === "0" && on([msg(0, "a".repeat(2000))], 14900) === "0" && on([msg(0, "a".repeat(2000))], 15000) === "");
+check("legenda: curta fica 10 s e some", on([msg(1000)], 1000) === "1000" && on([msg(1000)], 11000) === "1000" && on([msg(1000)], 11200) === "");
+check("legenda: longa fica mais, até 25 s", on([msg(0, "a".repeat(100))], 17900) === "0" && on([msg(0, "a".repeat(2000))], 24900) === "0" && on([msg(0, "a".repeat(2000))], 25000) === "");
 const rush = [0, 100, 200, 300, 400].map((t) => msg(t, "a".repeat(100)));
-check("legenda: no máximo 3, e a quarta espera 3 s da primeira", on(rush, 500) === "0,100,200" && on(rush, 3000) === "100,200,300" && on(rush, 3100) === "200,300,400", [500, 3000, 3100].map((t) => on(rush, t)).join(" | "));
+check("legenda: no máximo 3, e a quarta espera 6 s da primeira", on(rush, 500) === "0,100,200" && on(rush, 6000) === "100,200,300" && on(rush, 6100) === "200,300,400", [500, 6000, 6100].map((t) => on(rush, t)).join(" | "));
 const two = (now) => captionsAt(rush, now, 2).map((c) => c.item.at).join();
-check("legenda ao vivo: duas por vez, e a terceira espera 3 s da primeira", two(500) === "0,100" && two(3000) === "100,200" && two(3100) === "200,300", [500, 3000, 3100].map(two).join(" | "));
+check("legenda ao vivo: duas por vez, e a terceira espera 6 s da primeira", two(500) === "0,100" && two(6000) === "100,200" && two(6100) === "200,300", [500, 6000, 6100].map(two).join(" | "));
 check("legenda: nenhuma se perde numa enxurrada", (() => {
   const many = Array.from({ length: 40 }, (_, i) => msg(i));
   const seen = new Set();
-  for (let t = 0; t < 60000; t += 100) {
+  for (let t = 0; t < 120000; t += 100) {
     const now = captionsAt(many, t);
     if (now.length > 3) return false;
     for (const c of now) seen.add(c.item.at);
   }
   return seen.size === 40;
 })());
+
+const line = (...people) => handQueue(people.map(([id, handAt]) => ({ id, handAt }))).map((p) => p.id).join();
+check("mãos: quem levantou primeiro vem primeiro, e quem está sem a mão não entra", line(["c", 30], ["a", 0], ["b", 10], ["d", 20]) === "b,d,c");
+check("mãos: quem abaixa sai, e os de trás avançam", line(["c", 30], ["b", 0], ["d", 20]) === "d,c");
+check("mãos: no empate, a ordem é a mesma em todas as telas", line(["x", 5], ["m", 5]) === "m,x" && line(["m", 5], ["x", 5]) === "m,x");
+check("mãos: relógio atrasado não fura a fila, e adiantado não a prende", handTime([500, 900], 100) === 901 && handTime([500], 1000) === 1000 && handTime([], 7) === 7);
 const fits = (s) => s.length <= 10;
 const wrap = (text, max = 3) => wrapLines(text, fits, max).join("|");
 check("legenda: quebra entre palavras", wrap("bom dia a todos") === "bom dia a|todos", wrap("bom dia a todos"));

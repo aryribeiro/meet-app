@@ -47,6 +47,7 @@ import {
   TURMA_THUMB,
   callsAdmin,
   captionsAt,
+  handTime,
   facePhoto,
   screenCapture,
   SCREEN_PACE,
@@ -138,10 +139,13 @@ function person(p: Participant, room: Room, photo: string | null): TurmaPerson {
     // Lista vazia = sem restrição. 2 = microfone no protocolo do servidor.
     micAllowed: sources.length === 0 || sources.includes(2),
     speaking: p.isSpeaking,
-    handAt: Number(p.attributes["mao"]) || 0,
+    handAt: handOf(p),
     recording: isProfessor(p) && p.attributes["gravando"] === "1",
   };
 }
+
+/** Quando levantou a mão; 0 = abaixada. */
+const handOf = (p: Participant) => Number(p.attributes["mao"]) || 0;
 
 /** O que a legenda diz: o texto sem a marca, ou o nome do arquivo. */
 export const captionText = (m: TurmaMessage) => (m.file ? `📎 ${m.text}` : withoutCall(m.text) || m.text);
@@ -195,6 +199,8 @@ export function useTurma(opts: TurmaOptions) {
   onEndRef.current = opts.onEnd;
   /** Microfone como estava antes da queda: quem estava calado volta calado. */
   const talking = useRef(professor);
+  /** Mão levantada: quem volta de uma queda não perde o lugar na fila. */
+  const hand = useRef("");
   const entered = useRef(false);
   /** A câmera usada por último: religar volta nela. */
   const lastCam = useRef<string | undefined>(undefined);
@@ -489,6 +495,7 @@ export function useTurma(opts: TurmaOptions) {
         if (camera) await publishCamera(room, camera, professor);
         // O aluno entra calado; quem dá aula já entra falando.
         if (returning) {
+          if (hand.current) await room.localParticipant.setAttributes({ mao: hand.current }).catch(() => undefined);
           // Um convidado pode ter perdido a permissão enquanto esteve fora: volta calado.
           if (talk) await publishMic(room, stream).catch(() => undefined);
           const { screen, recording } = lost.current;
@@ -622,7 +629,10 @@ export function useTurma(opts: TurmaOptions) {
 
   const toggleHand = useCallback(async () => {
     const me = roomRef.current?.localParticipant;
-    if (me) await me.setAttributes({ mao: me.attributes["mao"] ? "" : String(Date.now()) }).catch(() => undefined);
+    if (!me) return;
+    const others = [...(roomRef.current?.remoteParticipants.values() ?? [])].map(handOf);
+    hand.current = handOf(me) ? "" : String(handTime(others, Date.now()));
+    await me.setAttributes({ mao: hand.current }).catch(() => undefined);
   }, []);
 
   const stopScreen = useCallback(async () => {
