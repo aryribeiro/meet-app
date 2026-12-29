@@ -240,8 +240,20 @@ export function recordLayout(screen: boolean, cameras: number): Box[] {
 export const handQueue = <T extends { id: string; handAt: number }>(people: readonly T[]): T[] =>
   people.filter((p) => p.handAt > 0).sort((a, b) => a.handAt - b.handAt || (a.id < b.id ? -1 : 1));
 
-/** Hora da mão levantada agora: sempre depois das que já estão na fila, mesmo com o relógio do aparelho atrasado. */
-export const handTime = (raised: readonly number[], now: number): number => Math.max(now, ...raised.map((at) => at + 1));
+/** Mão levantada, como chega do aparelho de cada um: fora de um número de hora, vale como abaixada. */
+export const handAt = (raw: string | undefined): number => {
+  const at = Number(raw);
+  return Number.isSafeInteger(at) && at > 0 ? at : 0;
+};
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Hora da mão levantada agora: sempre depois das que já estão na fila, mesmo com o relógio do aparelho
+ * atrasado. Hora absurda, de quem mexeu na própria página, é ignorada: ela fica no fim e não arrasta ninguém.
+ */
+export const handTime = (raised: readonly number[], now: number): number =>
+  Math.max(now, ...raised.filter((at) => at < now + DAY_MS).map((at) => at + 1));
 
 const CAPTIONS_MAX = 3;
 /** Com fila, uma legenda dá lugar à próxima depois deste tempo. */

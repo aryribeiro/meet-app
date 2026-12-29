@@ -1,7 +1,7 @@
 // Regras puras do modo turma: nome mostrado e tamanho declarado no JPEG.
 import { backoff } from "../src/lib/shared/backoff.ts";
 import { check, summary } from "./_helpers.mjs";
-import { FACE_MAX_CHARS, callsAdmin, captionsAt, facePhoto, handQueue, handTime, jpegSize, recordLayout, SCREEN_PACE, screenCapture, screenPace, screenSend, shelf, shownName, turmaSeal, withoutCall, wrapLines } from "../src/lib/shared/turma.ts";
+import { FACE_MAX_CHARS, callsAdmin, captionsAt, facePhoto, handAt, handQueue, handTime, jpegSize, recordLayout, SCREEN_PACE, screenCapture, screenPace, screenSend, shelf, shownName, turmaSeal, withoutCall, wrapLines } from "../src/lib/shared/turma.ts";
 
 const name = (raw, admin, want) => check(`${admin ? "admin" : "convidado"} "${raw}" aparece como "${want}"`, shownName(raw, admin) === want, shownName(raw, admin));
 name("Ary", true, "Ary");
@@ -93,6 +93,8 @@ check("mãos: quem levantou primeiro vem primeiro, e quem está sem a mão não 
 check("mãos: quem abaixa sai, e os de trás avançam", line(["c", 30], ["b", 0], ["d", 20]) === "d,c");
 check("mãos: no empate, a ordem é a mesma em todas as telas", line(["x", 5], ["m", 5]) === "m,x" && line(["m", 5], ["x", 5]) === "m,x");
 check("mãos: relógio atrasado não fura a fila, e adiantado não a prende", handTime([500, 900], 100) === 901 && handTime([500], 1000) === 1000 && handTime([], 7) === 7);
+check("mãos: valor forjado vale como abaixada", ["-5", "Infinity", "1.5", "abc", "", undefined, "1e300"].every((v) => handAt(v) === 0) && handAt("1798570000000") === 1798570000000);
+check("mãos: hora absurda não arrasta quem levanta depois", handTime([Number.MAX_SAFE_INTEGER, 500], 1000) === 1000);
 const fits = (s) => s.length <= 10;
 const wrap = (text, max = 3) => wrapLines(text, fits, max).join("|");
 check("legenda: quebra entre palavras", wrap("bom dia a todos") === "bom dia a|todos", wrap("bom dia a todos"));

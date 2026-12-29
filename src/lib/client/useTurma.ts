@@ -47,6 +47,7 @@ import {
   TURMA_THUMB,
   callsAdmin,
   captionsAt,
+  handAt,
   handTime,
   facePhoto,
   screenCapture,
@@ -145,7 +146,7 @@ function person(p: Participant, room: Room, photo: string | null): TurmaPerson {
 }
 
 /** Quando levantou a mão; 0 = abaixada. */
-const handOf = (p: Participant) => Number(p.attributes["mao"]) || 0;
+const handOf = (p: Participant) => handAt(p.attributes["mao"]);
 
 /** O que a legenda diz: o texto sem a marca, ou o nome do arquivo. */
 export const captionText = (m: TurmaMessage) => (m.file ? `📎 ${m.text}` : withoutCall(m.text) || m.text);
