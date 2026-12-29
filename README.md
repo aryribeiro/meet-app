@@ -21,7 +21,7 @@ O projeto inteiro roda em planos gratuitos: Vercel, Turso e duas máquinas Alway
 - [Como usar](#como-usar): [administrador](#para-o-administrador) · [convidado](#para-o-convidado) · [atalhos](#atalhos-de-teclado)
 - [Tudo o que ele faz](#tudo-o-que-ele-faz)
 - [Como funciona por dentro](#como-funciona-por-dentro)
-- [As duas máquinas da Oracle](#as-duas-máquinas-da-oracle)
+- [As duas máquinas gratuitas da Oracle](#as-duas-máquinas-gratuitas-da-oracle)
 - [Instale o seu](#instale-o-seu)
 - [Segurança e privacidade](#segurança-e-privacidade)
 - [Limites conhecidos](#limites-conhecidos)
